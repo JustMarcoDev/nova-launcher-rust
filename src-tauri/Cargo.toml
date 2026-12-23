@@ -1,0 +1,30 @@
+[package]
+name = "nova-launcher"
+description = "Nova Launcher en Rust: ventana (Tauri) sobre nova-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+nova-core = { path = "../crates/nova-core" }
+serde_json = "1"
+url = "2"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-opener = "2"
+
+[features]
+# La activa `cargo tauri build`; con `cargo build --release` se activa sola (ver build.rs).
+custom-protocol = ["tauri/custom-protocol"]
+default = ["custom-protocol"]

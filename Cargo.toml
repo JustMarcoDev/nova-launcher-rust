@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = ["crates/nova-core", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.94"
+repository = "https://github.com/JustMarcoDev/nova-launcher-rust"
+publish = false
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+strip = true
+lto = "thin"
+
+# En desarrollo, las dependencias van optimizadas: comprobar huellas y descomprimir sin optimizar es muy lento.
+[profile.dev.package."*"]
+opt-level = 2

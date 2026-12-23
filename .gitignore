@@ -1,0 +1,17 @@
+/.cargo/
+/target
+/src-tauri/gen/schemas
+/datos-prueba
+*.log
+*.part
+*.part.meta
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+id_*
+nova-microsoft.txt
+.vscode/
+.idea/
+Thumbs.db
