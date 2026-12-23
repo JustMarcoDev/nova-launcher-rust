@@ -2,6 +2,7 @@
 name = "nova-core"
 description = "Núcleo de Nova Launcher: datos, descargas, versiones, mods y arranque de Minecraft (sin interfaz)"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

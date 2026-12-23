@@ -102,3 +102,7 @@ El launcher no recoge estadísticas ni envía informes. Se conecta a Mojang, Mic
 Proyecto de JustMarcoDev, dirigido por Astrion Studio. **No es un producto oficial de Minecraft y no está aprobado por Mojang ni por Microsoft ni asociado a ellos.** Minecraft es una marca de Mojang Synergies AB.
 
 Las bibliotecas de terceros y sus licencias están en [AVISOS-DE-TERCEROS.txt](AVISOS-DE-TERCEROS.txt). Se regenera con `python scripts/avisos.py`.
+
+## Licencia
+
+[GPL-3.0](LICENSE). Puedes usar, estudiar, modificar y compartir el programa; si distribuyes una versión modificada, tiene que ser con esta misma licencia y con su código disponible.
