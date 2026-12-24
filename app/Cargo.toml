@@ -1,0 +1,44 @@
+[package]
+name = "nova-launcher"
+description = "Nova Launcher en Rust: ventana nativa sobre nova-core"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+embed-resource = "3"
+flate2 = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dependencies]
+nova-core = { path = "../crates/nova-core" }
+serde_json = "1"
+flate2 = "1"
+egui = { version = "0.38.1", default-features = false }
+egui-winit = { version = "0.38.1", default-features = false, features = ["clipboard", "accesskit"] }
+accesskit_winit = "0.34.2"
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+softbuffer = { version = "0.4", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
+arboard = { version = "3", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Threading",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }

@@ -2,7 +2,7 @@
 use crate::{datos, Core};
 use std::io::Read;
 
-const SERVIDORES: [&str; 5] = ["cdn.modrinth.com", "cdn-raw.modrinth.com", "media.forgecdn.net", "edge.forgecdn.net", "raw.githubusercontent.com"];
+const SERVIDORES: [&str; 7] = ["launchercontent.mojang.com", "minotar.net", "cdn.modrinth.com", "cdn-raw.modrinth.com", "media.forgecdn.net", "edge.forgecdn.net", "raw.githubusercontent.com"];
 const MAX: u64 = 5_000_000;
 
 impl Core {

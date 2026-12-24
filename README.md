@@ -1,8 +1,12 @@
 # Nova Launcher Rust
 
-Launcher de Minecraft: Java Edition para Windows, escrito en Rust. Es la nueva base de [Nova Launcher](https://github.com/JustMarcoDev/nova-launcher): conserva su interfaz y cambia todo lo que hay debajo.
+Launcher de Minecraft: Java Edition para Windows, escrito en Rust. Es la nueva base de [Nova Launcher](https://github.com/JustMarcoDev/nova-launcher): conserva su aspecto y sus funciones, y lo rehace todo en Rust: también la ventana. No usa WebView2, JavaScript ni la tarjeta gráfica.
 
-> **Versión 0.1.0, primera versión.** Hace lo principal, pero todavía no todo lo que hace el Nova Launcher original. Mira [Qué falta](#qué-falta).
+> **Versión 1.0.0, interfaz nativa.** Hace lo principal, pero todavía no todo lo que hace el Nova Launcher original. Mira [Qué falta](#qué-falta).
+
+## Descargar
+
+Baja `Nova-Launcher-1.0.0.exe` de [la última versión](https://github.com/JustMarcoDev/nova-launcher-rust/releases/latest) y ábrelo: es un solo archivo para Windows 10 u 11 de 64 bits y no instala nada. No está firmado, así que Windows puede avisar la primera vez.
 
 ## Qué hace
 
@@ -45,24 +49,18 @@ El identificador no es secreto. La sesión se guarda cifrada con tu usuario de W
 Necesitas Windows 10 u 11 de 64 bits y:
 
 - [Rust](https://rustup.rs) 1.94 o posterior;
-- las *Herramientas de compilación de Visual Studio* con el componente **Desarrollo para el escritorio con C++** (incluye el SDK de Windows);
-- WebView2, que Windows 11 ya trae.
+- las *Herramientas de compilación de Visual Studio* con el componente **Desarrollo para el escritorio con C++** (incluye el SDK de Windows).
 
 ```powershell
 cargo build --release
 ```
 
-El programa queda en `target\release\nova-launcher.exe`. No hace falta Node.js. Para crear además un instalador:
+El programa queda en `target\release\nova-launcher.exe`. Es un solo archivo y no necesita instalar nada en el PC donde se abra.
+
+Si vas a repartir el `.exe`, compílalo con esto: mete dentro la biblioteca de C++, para que abra en cualquier PC, y quita las rutas del tuyo, que llevan tu nombre de usuario.
 
 ```powershell
-cargo install tauri-cli --version "^2" --locked
-cargo tauri build
-```
-
-Si vas a repartir el `.exe`, compílalo antes con esto: por defecto, Rust deja dentro rutas de tu PC, con tu nombre de usuario.
-
-```powershell
-$env:RUSTFLAGS = "--remap-path-prefix=$HOME\.cargo\registry\src=registro"; cargo build --release
+$env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$HOME\.cargo\registry\src=registro"; cargo build --release
 ```
 
 ### Pruebas
@@ -70,6 +68,12 @@ $env:RUSTFLAGS = "--remap-path-prefix=$HOME\.cargo\registry\src=registro"; cargo
 ```powershell
 cargo test
 cargo clippy --all-targets
+```
+
+`--profile pruebas` optimiza casi igual que `--release` y recompila los cambios en segundos. Con `NOVA_FOTOS` y una carpeta, la prueba de las ventanas guarda además una imagen de cada una:
+
+```powershell
+$env:NOVA_FOTOS = "D:\fotos"; cargo test -p nova-launcher --profile pruebas ventanas
 ```
 
 Hay más pruebas contra los servidores reales de Mojang, los cargadores y Modrinth:
@@ -89,8 +93,8 @@ $env:NOVA_RUST_DIR = "D:\nova-pruebas"; cargo run
 | Carpeta | Qué hay |
 |---|---|
 | `crates/nova-core` | Todo lo que hace el launcher, sin ventana. Es lo que cubren las pruebas. |
-| `src-tauri` | La ventana, con [Tauri 2](https://tauri.app), y lo propio de Windows. |
-| `ui` | La interfaz: HTML, CSS y JavaScript sin paso de compilación. |
+| `app` | La ventana y toda la interfaz, con [egui](https://github.com/emilk/egui) y un pintor propio por software. |
+| `src-tauri`, `ui` | La interfaz anterior (Tauri, HTML y JavaScript). Ya no se compilan: quedan como referencia. |
 | `docs/diseno.md` | Las decisiones de diseño y sus motivos. |
 
 ## Privacidad
@@ -101,7 +105,7 @@ El launcher no recoge estadísticas ni envía informes. Se conecta a Mojang, Mic
 
 Proyecto de JustMarcoDev, dirigido por Astrion Studio. **No es un producto oficial de Minecraft y no está aprobado por Mojang ni por Microsoft ni asociado a ellos.** Minecraft es una marca de Mojang Synergies AB.
 
-Las bibliotecas de terceros y sus licencias están en [AVISOS-DE-TERCEROS.txt](AVISOS-DE-TERCEROS.txt). Se regenera con `python scripts/avisos.py`.
+Las bibliotecas de terceros y sus licencias están en [AVISOS-DE-TERCEROS.txt](AVISOS-DE-TERCEROS.txt). Se regenera con `cargo run -p nova-core --example avisos`.
 
 ## Licencia
 
