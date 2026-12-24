@@ -1,12 +1,16 @@
 # Nova Launcher Rust
 
+## [⬇ Descargar para Windows](https://github.com/JustMarcoDev/nova-launcher-rust/releases/latest)
+
+En la página que se abre, baja hasta **Assets** y pulsa el archivo `.exe`.
+
 Launcher de Minecraft: Java Edition para Windows, escrito en Rust. Es la nueva base de [Nova Launcher](https://github.com/JustMarcoDev/nova-launcher): conserva su aspecto y sus funciones, y lo rehace todo en Rust: también la ventana. No usa WebView2, JavaScript ni la tarjeta gráfica.
 
 > **Versión 1.0.1.** Trae las funciones de Nova Launcher 0.2.20-beta.6. Lo que cambia está en [Diferencias con el original](#diferencias-con-el-original).
 
-## Descargar
+## Instalar
 
-Baja `Nova-Launcher-1.0.1.exe` de [la última versión](https://github.com/JustMarcoDev/nova-launcher-rust/releases/latest) y ábrelo: es un solo archivo para Windows 10 u 11 de 64 bits y no instala nada. No está firmado, así que Windows puede avisar la primera vez.
+Baja el `.exe` de [la última versión](https://github.com/JustMarcoDev/nova-launcher-rust/releases/latest) y ábrelo: es un solo archivo para Windows 10 u 11 de 64 bits y no instala nada. No está firmado, así que Windows puede avisar la primera vez.
 
 ## Qué hace
 
