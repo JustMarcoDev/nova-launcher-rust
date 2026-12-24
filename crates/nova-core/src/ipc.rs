@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering::SeqCst;
 use std::sync::Arc;
 
 /// Ajustes que la interfaz no puede escribir con `cfg:set`: tienen su propio canal, con sus comprobaciones.
-const RESERVADOS: [&str; 9] = ["accounts", "activeAccount", "username", "ms", "gpuSet", "hiddenInst", "hideOthers", "favInst", "_first"];
+const RESERVADOS: [&str; 11] = ["skinSel", "logroFavs", "accounts", "activeAccount", "username", "ms", "gpuSet", "hiddenInst", "hideOthers", "favInst", "_first"];
 /// Lo que se puede pedir con el selector de perfiles abierto.
 const SIN_PERFIL: [&str; 9] = ["ver", "sys", "win", "zoom", "perfiles:list", "perfiles:select", "cfg:get", "dq:state", "upd:get"];
 
@@ -23,6 +23,11 @@ fn servidor(v: &Value) -> Option<String> {
 }
 
 pub fn atender(c: &Arc<Core>, canal: &str, a: &Value) -> Result<Value> {
+    let r = resolver(c, canal, a)?;
+    c.apuntar_accion(canal, a, &r);
+    Ok(r)
+}
+fn resolver(c: &Arc<Core>, canal: &str, a: &Value) -> Result<Value> {
     if c.bloqueado.load(SeqCst) && !SIN_PERFIL.contains(&canal) {
         bail!("Elige un perfil para empezar");
     }
@@ -41,6 +46,15 @@ pub fn atender(c: &Arc<Core>, canal: &str, a: &Value) -> Result<Value> {
                 }
                 Ok(())
             })?;
+            if o.contains_key("discord") {
+                c.arrancar_discord();
+            }
+            if o.contains_key("streamer") || o.contains_key("streamerPort") {
+                c.arrancar_streamer();
+            }
+            if o.contains_key("accounts") || o.contains_key("activeAccount") {
+                c.escribir_cuentas();
+            }
             ok
         }
         "win" => {
@@ -214,7 +228,7 @@ pub fn atender(c: &Arc<Core>, canal: &str, a: &Value) -> Result<Value> {
         // ---- juego ----
         "versions" => json!({"v": c.lista_versiones()?, "src": "mojang"}),
         "loader:versions" => json!(c.lista_cargador(t(a, "ld"), t(a, "mc"))?.into_iter().take(80).collect::<Vec<_>>()),
-        "play" => c.jugar(Pedido { id: id.into(), mundo: a["world"].as_str().filter(|w| !w.is_empty()).map(Into::into), servidor: servidor(&a["server"]), reintento: false }),
+        "play" => c.jugar(Pedido { id: id.into(), mundo: a["world"].as_str().filter(|w| !w.is_empty()).map(Into::into), servidor: servidor(&a["server"]), servidor_nombre: t(&a["server"], "name").chars().take(60).collect(), seguro: a["safe"] == true, ..Default::default() }),
         "prep:run" => c.preparar_antes(a),
         "diag:run" => c.diagnostico(id),
         "ayuda:get" => errores::ayuda(),
@@ -250,6 +264,148 @@ pub fn atender(c: &Arc<Core>, canal: &str, a: &Value) -> Result<Value> {
             c.progreso(0, 0);
             r?
         }
+
+        // ---- mundos, copias y servidores ----
+        "worlds:all" => c.mundos(),
+        "worlds:list" => c.mundos_de(id)?,
+        "worlds:open" => {
+            c.abrir_mundo(id, t(a, "world"))?;
+            ok
+        }
+        "worlds:trash" => {
+            c.tirar_mundo(id, t(a, "world"))?;
+            ok
+        }
+        "worlds:copy" => json!(c.copiar_mundo(id, t(a, "world"), t(a, "to"))?),
+        "worlds:backup" => json!({"file": c.copia_de_mundo(id, t(a, "world"))?.to_string_lossy()}),
+        "worlds:import" => {
+            let l = c.host.elegir_archivos("Importar mapa", true, "Mapa (.zip)", &["zip"]);
+            if l.is_empty() { json!({"canceled": true}) } else { c.importar_mapas(&l, id)? }
+        }
+        "bk:list" => json!(c.copias(id)),
+        "bk:create" => c.copia_manual(id)?,
+        "bk:restore" => {
+            c.restaurar_copia(id, t(a, "file"))?;
+            ok
+        }
+        "bk:del" => {
+            c.borrar_copia(id, t(a, "file"))?;
+            ok
+        }
+        "bk:open" => {
+            c.abrir_copias(id)?;
+            ok
+        }
+        "srv:list" => crate::servidores::POPULARES.iter().map(|p| json!({"name": p.nombre, "host": p.host, "desc": p.texto, "mc": p.mc, "tags": p.tipos})).collect(),
+        "srv:status" => c.estado_servidores(a),
+
+        // ---- capturas, estadísticas, logros y perfil ----
+        "shots:list" => c.capturas(id),
+        "shots:tag" => {
+            c.marcar_captura(id, t(a, "file"), a["fav"].as_bool(), a.get("tags"))?;
+            ok
+        }
+        "shots:do" => {
+            c.con_captura(id, t(a, "file"), t(a, "what"))?;
+            ok
+        }
+        "stats:get" => c.estadisticas(),
+        "logros:get" => c.ver_logros(),
+        "logros:seen" => {
+            c.logros_vistos();
+            ok
+        }
+        "perfil:get" => c.ver_perfil(),
+        "perfil:fav" => {
+            c.logros_favoritos(a)?;
+            c.ver_perfil()
+        }
+
+        // ---- skins ----
+        "skin:list" => c.ver_skins(),
+        "skin:save" => match c.elegir_uno("Elegir skin", "Skin (.png)", &["png"]) {
+            Some(f) => {
+                let n = Some(t(a, "name").to_string()).filter(|n| !n.is_empty()).or_else(|| f.file_stem().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+                c.guardar_skin(&f, &n, &a["model"])?
+            }
+            None => json!({"canceled": true}),
+        },
+        "skin:rename" => {
+            c.editar_skin(id, Some(t(a, "name")), None, None)?;
+            ok
+        }
+        "skin:model" => {
+            c.editar_skin(id, None, Some(&a["model"]), None)?;
+            ok
+        }
+        "skin:replace" => match c.elegir_uno("Elegir skin", "Skin (.png)", &["png"]) {
+            Some(f) => {
+                c.editar_skin(id, None, None, Some(&f))?;
+                ok
+            }
+            None => json!({"canceled": true}),
+        },
+        "skin:del" => {
+            c.borrar_skin(id)?;
+            ok
+        }
+        "skin:use" => c.usar_skin(id)?,
+        "skin:unset" => {
+            c.quitar_skin()?;
+            ok
+        }
+        "skin:folder" => {
+            c.abrir_skins()?;
+            ok
+        }
+        "skin:current" => c.skin_actual()?,
+        "cape:set" => {
+            c.poner_capa(id)?;
+            ok
+        }
+
+        // ---- modpacks por enlace ----
+        "share:make" => c.compartir_pack(id)?,
+        "pack:pending" => json!(candado(&c.enlace).take()),
+        "pack:pick" => c.elegir_uno("Elegir modpack", "Modpack (.mrpack) o instancia de Nova (.zip)", &["mrpack", "zip"]).map_or(json!({"canceled": true}), |f| json!({"file": f.to_string_lossy()})),
+        "pack:preview" => c.mirar_pack(a)?,
+        "pack:install" => {
+            let r = c.instalar_compartido(a);
+            c.progreso(0, 0);
+            r?
+        }
+
+        // ---- menú de Nova, prueba de rendimiento y extras ----
+        "nmenu:get" => c.ver_menu(),
+        "nmenu:set" => {
+            c.poner_menu(a)?;
+            ok
+        }
+        "nmenu:addbg" => json!({"added": c.elegir_fondos(None)?}),
+        "nmenu:bg" => c.fondo_del_menu().map_or(Value::Null, |p| json!(p.to_string_lossy())),
+        "cfg:remote" => c.remota(),
+        "bench:info" => c.ver_banco(id)?,
+        "bench:run" => c.probar_rendimiento(id)?,
+        "bench:apply" => c.aplicar_banco(id, a["t"].as_u64())?,
+        "bench:clear" => {
+            c.borrar_banco(id)?;
+            ok
+        }
+        "discord:get" => c.ver_discord(),
+        "streamer:get" => c.ver_streamer(),
+        "clips:why" => json!(c.clips_por_que()),
+        "upd:get" => c.ver_actualizacion(),
+        "upd:check" => c.buscar_version(),
+        "upd:install" => {
+            c.instalar_version()?;
+            ok
+        }
+        "app:uninstall" => {
+            c.desinstalar(a.as_str().unwrap_or(""))?;
+            ok
+        }
+        "cf:search" => c.buscar_curseforge(a)?,
+        "cf:files" => c.archivos_curseforge(a)?,
 
         // ---- descargas y limpieza ----
         "dq:state" => c.dq.estado(),
@@ -337,16 +493,20 @@ impl Core {
         if self.alguna_abierta() {
             bail!("Cierra Minecraft antes de restablecer el launcher");
         }
+        self.borrar_datos(true)?;
+        self.host.reiniciar(vec![]);
+        Ok(())
+    }
+    pub(crate) fn borrar_datos(&self, conservar: bool) -> Result<()> {
         let cfg = self.cfg();
         let ms: Vec<Value> = cuentas::estado(&cfg).0.into_iter().filter(|x| x["type"] == "microsoft").collect();
         // lista cerrada: si alguien eligió como carpeta de datos una con otras cosas dentro, no se tocan
-        for n in ["instances", "instances.json", "instances.json.bak", "versions", "libraries", "assets", "java", "cache", "logs", "errores", "perfiles", "perfiles.json", "perfiles.json.bak", "launcher_profiles.json"] {
+        for n in ["instances", "instances.json", "instances.json.bak", "versions", "libraries", "assets", "java", "cache", "logs", "errores", "perfiles", "perfiles.json", "perfiles.json.bak", "launcher_profiles.json", "nova", "backups", "bench.json", "bench.json.bak", "worlds-cache.json", "worlds-cache.json.bak"] {
             datos::borrar(&self.root.join(n))?;
         }
-        if let Some(x) = ms.first() {
+        if let Some(x) = ms.first().filter(|_| conservar) {
             datos::guardar_json(&perfiles::carpeta(&self.root, perfiles::PRINCIPAL).join("config.json"), &json!({"accounts": ms, "activeAccount": x["id"], "username": x["name"], "setupDone": true}))?;
         }
-        self.host.reiniciar(vec![]);
         Ok(())
     }
 

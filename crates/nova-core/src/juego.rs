@@ -36,7 +36,14 @@ pub struct Pedido {
     pub mundo: Option<String>,
     /// Dirección «servidor[:puerto]».
     pub servidor: Option<String>,
+    /// Nombre con el que se guardó ese servidor.
+    pub servidor_nombre: String,
     pub reintento: bool,
+    /// Modo seguro: sin el menú de Nova.
+    pub seguro: bool,
+    pub extra: Vec<String>,
+    /// Sin reabrir el juego si falla.
+    pub sin_recuperar: bool,
 }
 
 pub struct Ajustes<'a> {
@@ -145,6 +152,14 @@ pub fn argumentos(l: &Lista, s: &Sesion, a: &Ajustes) -> Vec<String> {
     o
 }
 
+/// Lo que se sabe de una partida abierta con (o sin) el menú de Nova.
+struct Nova {
+    activo: bool,
+    clave: String,
+    /// Clave de la partida en las estadísticas.
+    partida: String,
+}
+
 struct Registro {
     f: Option<std::fs::File>,
     ruta: PathBuf,
@@ -233,8 +248,27 @@ impl Core {
         };
 
         let avance = |a, b| self.progreso(a, b);
+        let jar = self.elegir_menu(&ins, &mc, &ld, p.seguro);
+        let vanilla = ld == "Vanilla" && jar.is_some();
         let propio = [s(&ins["javaPath"]), s(&cfg["javaPath"])].into_iter().find(|x| !x.trim().is_empty()).unwrap_or_default();
-        let preparar = || self.preparar(&mc, &ld, ins["loaderVersion"].as_str().unwrap_or(""), &propio, &avance);
+        // el menú de Nova entra en una instancia Vanilla con el cargador de Fabric, sin tocar la carpeta de mods
+        let con_menu = if vanilla {
+            match self.preparar(&mc, "Fabric", "", &propio, &avance) {
+                Ok(x) => Some(x),
+                Err(e) if e.cancelado => return Err(e),
+                Err(e) => {
+                    self.log(format!("Nova: no se pudo preparar Fabric; se juega en vanilla normal ({}).\n", e.msg));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let jar = jar.filter(|_| !vanilla || con_menu.is_some());
+        let preparar = || match con_menu {
+            Some(ref x) => Ok(x.clone()),
+            None => self.preparar(&mc, &ld, ins["loaderVersion"].as_str().unwrap_or(""), &propio, &avance),
+        };
         let (lista, exe) = match preparar() {
             Err(e) if !e.cancelado && e.http.is_none() && self.red.en_linea(true) => {
                 self.estado("Reintentando la descarga…");
@@ -260,6 +294,12 @@ impl Core {
         if compactos {
             extra.push("-XX:+UseCompactObjectHeaders".into());
         }
+        let clave = crate::marcas::clave();
+        if let Some(j) = &jar {
+            extra.extend(self.preparar_nova(j, &mc, &ld, &act, &clave, &p.extra));
+        }
+        let mios = self.mis_servidores();
+        let _ = crate::servidores::anadir(&dir, &mios.iter().map(|s| (s.0.clone(), if s.2 == 25565 { s.1.clone() } else { format!("{}:{}", s.1, s.2) })).collect::<Vec<_>>());
         self.elegir_grafica(&exe, ins["gpu"] == "high");
         if lista.recursos_en_juego {
             let r = dir.join("resources");
@@ -278,6 +318,16 @@ impl Core {
         if cfg["gamePrio"] == "above" {
             sistema::subir_prioridad(hijo.id());
         }
+        let sv = p.servidor.as_deref().map(|h| (p.servidor_nombre.as_str(), h));
+        let con = match (jar.is_some(), ld.as_str()) { (true, "Vanilla") => "Nova".to_string(), (true, l) => format!("{l} + Nova"), (_, l) => l.to_string() };
+        self.empieza_overlay(&nombre, &mc, &con, sv);
+        // con el modo streamer no se enseña el servidor
+        let en = sv.filter(|_| cfg["streamer"] != true).map(|(n, h)| format!("En {} · {mc}", if n.is_empty() { h } else { n }));
+        self.actividad(json!({"details": en.unwrap_or(format!("Jugando a Minecraft {mc}")), "state": format!("{con} · Nova Launcher"), "timestamps": {"start": desde / 1000}}));
+        if ins["bench"] != true {
+            self.empezar_clips(id, hijo.id());
+        }
+        let partida = if ins["bench"] == true { String::new() } else { self.empieza_partida(&ins, sv.map_or("", |(n, h)| if n.is_empty() { h } else { n })) };
         let _ = self.actualizar_instancia(id, Map::from_iter([("lastPlayed".to_string(), json!(desde))]));
         self.progreso(0, 0);
         self.host.emitir("running", json!(1));
@@ -288,13 +338,14 @@ impl Core {
             self.host.ventana(Ventana::Minimizar);
         }
         let (c, p) = (self.clone(), p.clone());
-        std::thread::spawn(move || c.seguir(hijo, ins, p, reg, desde, compactos, sesion.token));
+        let nova = Nova { activo: jar.is_some(), clave, partida };
+        std::thread::spawn(move || c.seguir(hijo, ins, p, reg, desde, compactos, sesion.token, nova));
         Ok(())
     }
 
     /// Lee la salida del juego hasta que se cierra.
     #[allow(clippy::too_many_arguments)]
-    fn seguir(self: Arc<Self>, mut hijo: Child, ins: Value, p: Pedido, mut reg: Registro, desde: u64, compactos: bool, secreto: String) {
+    fn seguir(self: Arc<Self>, mut hijo: Child, ins: Value, p: Pedido, mut reg: Registro, desde: u64, compactos: bool, secreto: String, nova: Nova) {
         let t0 = Instant::now();
         let (tx, rx) = channel::<String>();
         if let Some(o) = hijo.stdout.take() {
@@ -307,7 +358,13 @@ impl Core {
         let mut cola: Vec<String> = vec![];
         let mut conv = Conversor::default();
         let mut lote = String::new();
+        let mut cambio = false;
+        let mut revisar = Instant::now();
         loop {
+            if revisar.elapsed() > Duration::from_secs(30) {
+                revisar = Instant::now();
+                self.revisar_pronto();
+            }
             let r = rx.recv_timeout(Duration::from_millis(40));
             let ls = match &r {
                 Ok(l) => conv.linea(l),
@@ -316,6 +373,11 @@ impl Core {
             };
             for l in ls {
                 let l = tapar(l, &secreto);
+                if let Some((a, d)) = crate::marcas::leer(&l, &nova.clave) {
+                    cambio |= self.orden_del_juego(&p.id, a, d);
+                    continue;
+                }
+                self.linea_overlay(&l, &p.id);
                 lote.push_str(&l);
                 lote.push('\n');
                 cola.push(l);
@@ -335,23 +397,50 @@ impl Core {
             }
         }
         let code = hijo.wait().ok().and_then(|s| s.code());
-        self.al_cerrar(&ins, p, code, cola, &reg.ruta, desde, t0.elapsed(), compactos);
+        self.al_cerrar(&ins, p, code, cola, &reg.ruta, desde, t0.elapsed(), compactos, nova, cambio);
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn al_cerrar(self: &Arc<Self>, ins: &Value, p: Pedido, code: Option<i32>, cola: Vec<String>, reg: &Path, desde: u64, duro: Duration, compactos: bool) {
+    fn al_cerrar(self: &Arc<Self>, ins: &Value, p: Pedido, code: Option<i32>, cola: Vec<String>, reg: &Path, desde: u64, duro: Duration, compactos: bool, nova: Nova, cambio: bool) {
         let id = p.id.clone();
         candado(&self.abiertas).remove(&id);
+        self.parar_clips(&id);
+        if nova.activo {
+            self.guardar_menu();
+        }
+        if !nova.partida.is_empty() {
+            self.acaba_partida(&nova.partida, duro.as_millis() as u64);
+        }
+        if !self.alguna_abierta() {
+            self.acaba_overlay();
+            self.actividad(Value::Null);
+        }
+        self.revisar_pronto();
+        self.programar_copias(Duration::from_secs(4));
         let antes = self.instancia(&id).ok().and_then(|i| i["playMs"].as_u64()).unwrap_or(0);
         let _ = self.actualizar_instancia(&id, Map::from_iter([("playMs".to_string(), json!(antes + duro.as_millis() as u64)), ("lastPlayed".into(), json!(datos::ahora_ms()))]));
         let quedan = self.alguna_abierta();
         self.host.emitir("running", json!(u8::from(quedan)));
-        let fallo = code != Some(0) && !cola.is_empty();
+        if cambio {
+            // «Cambiar de usuario» dentro del juego: se vuelve a abrir la misma instancia con la otra cuenta
+            std::thread::sleep(Duration::from_millis(700));
+            self.jugar(Pedido { reintento: false, mundo: None, servidor: None, ..p });
+            return;
+        }
+        let fallo = code != Some(0) && !cola.is_empty() && !p.sin_recuperar;
         if fallo && compactos && !p.reintento && duro < Duration::from_secs(30) {
             let _ = self.actualizar_instancia(&id, Map::from_iter([("gcOff".to_string(), json!(true))]));
             self.estado("Se cerró al arrancar con las opciones nuevas de Java: se vuelve a las de siempre");
             std::thread::sleep(Duration::from_millis(700));
             self.jugar(Pedido { reintento: true, ..p });
+            return;
+        }
+        if fallo && nova.activo && !p.seguro && duro < Duration::from_secs(45) {
+            self.informe("nova-menu", &Error::new("El menú de Nova falló al arrancar"), "abrir el juego", &[("Minecraft", ins["mc"].as_str().unwrap_or("")), ("Registro", &cola[cola.len().saturating_sub(40)..].join("\n"))]);
+            self.estado("El menú de Nova falló al arrancar: se abre Minecraft sin él");
+            self.notificar("El menú de Nova falló al arrancar", "Se abre Minecraft sin él");
+            std::thread::sleep(Duration::from_millis(700));
+            self.jugar(Pedido { seguro: true, ..p });
             return;
         }
         self.estado(if fallo { "Minecraft se cerró con un error" } else { "Minecraft cerrado" });
@@ -367,6 +456,99 @@ impl Core {
                 "tail": cola[cola.len().saturating_sub(40)..], "file": reg.to_string_lossy(), "report": informe.map(|x| x.1.to_string_lossy().into_owned()).unwrap_or_default(), "cause": d,
             }));
             self.notificar("Minecraft se cerró con un error", d["t"].as_str().unwrap_or(""));
+        }
+    }
+
+    /// El `.jar` del menú de Nova si esta partida lo lleva; explica en la consola por qué no.
+    fn elegir_menu(&self, ins: &Value, mc: &str, ld: &str, seguro: bool) -> Option<PathBuf> {
+        if seguro || ins["noNova"] == true {
+            self.log(format!("Nova: modo seguro, se juega sin el menú de Nova ({} normal).\n", if ld == "Vanilla" { "Minecraft" } else { ld }));
+            return None;
+        }
+        if ld != "Vanilla" && ld != "Fabric" {
+            self.log(format!("Nova: el menú de Nova solo está disponible en Nova y Fabric; {ld} usa el menú normal.\n"));
+            return None;
+        }
+        if !crate::nova::VERSIONES.contains(&mc) {
+            self.log("Nova: el menú de Nova solo está disponible en Minecraft 1.20 a 26.3; esta versión usa el menú normal.\n");
+            return None;
+        }
+        self.ordenar_nova();
+        let j = self.mod_para(mc);
+        self.log(if j.is_some() { "Nova: menú de Nova activado.\n" } else { "Nova: el menú de Nova no se pudo activar; se juega con el menú normal.\n" });
+        j
+    }
+    /// Algo que se pide desde el menú de Nova, dentro del juego. Devuelve si hay que volver a abrirlo con otra cuenta.
+    fn orden_del_juego(self: &Arc<Self>, id: &str, a: &str, d: &str) -> bool {
+        let captura = |que: &str| {
+            if let Err(e) = self.con_captura(id, d, que) {
+                self.log(format!("Nova: {}\n", e.msg));
+            }
+        };
+        let c = self.clone();
+        match a {
+            "SHOTNEW" => {
+                self.host.emitir("shot:new", json!({"id": id, "file": d}));
+                self.revisar_pronto();
+            }
+            "SHOTCOPY" => captura("copiar"),
+            "SHOTVIEW" => captura("carpeta"),
+            "SHOTOPEN" => captura("abrir"),
+            "PICKBG" => {
+                let d = d.to_string();
+                std::thread::spawn(move || {
+                    if c.elegir_fondos(Some(d.as_str()).filter(|d| !d.is_empty())).is_ok_and(|l| !l.is_empty()) {
+                        c.logro("bgAdded", 1);
+                        std::thread::sleep(Duration::from_millis(1600));
+                        c.convertir_fondos();
+                    }
+                });
+            }
+            "GETBG" => {
+                let d = d.to_string();
+                std::thread::spawn(move || c.pedir_fondo(&d));
+            }
+            "OPENDIR" => drop(self.host.abrir_carpeta(&self.dir_fondos())),
+            "OPENMODS" => {
+                let m = self.dir_ins(id).join("mods");
+                let _ = std::fs::create_dir_all(&m);
+                let _ = self.host.abrir_carpeta(&m);
+            }
+            "SWITCH" => {
+                let (l, act) = cuentas::estado(&self.cfg());
+                if act["id"] == d || !l.iter().any(|x| x["id"] == d) {
+                    return false;
+                }
+                if let Ok(v) = cuentas::cambiar(self, d) {
+                    self.host.emitir("acc:switched", v);
+                    self.estado("Cambiando de usuario…");
+                    let id = id.to_string();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(250));
+                        c.cerrar_juego(&id);
+                    });
+                    return true;
+                }
+            }
+            "SETTINGS" => {
+                self.host.ventana(Ventana::Mostrar);
+                self.host.emitir("nav", json!("set"));
+            }
+            "SHOW" => self.host.ventana(Ventana::Mostrar),
+            "BENCH" => {
+                if let Ok(j) = serde_json::from_str(d) {
+                    self.resultado_banco(id, &j);
+                }
+            }
+            "CLIP" => self.guardar_clip(id),
+            _ => {}
+        }
+        false
+    }
+    /// Cierra el Minecraft que abrió el launcher en una instancia.
+    pub(crate) fn cerrar_juego(&self, id: &str) {
+        if let Some(p) = candado(&self.abiertas).get(id) {
+            sistema::terminar(*p);
         }
     }
 

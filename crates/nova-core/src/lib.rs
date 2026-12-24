@@ -1,11 +1,18 @@
 //! Núcleo de Nova Launcher, sin interfaz. La aplicación de ventana implementa [`Host`] y llama a [`ipc::atender`].
+pub mod actualizar;
+pub mod banco;
 pub mod cargadores;
+pub mod clips;
+pub mod compartir;
 pub mod cuentas;
+pub mod curseforge;
 pub mod datos;
 pub mod descargas;
 pub mod diagnostico;
+pub mod discord;
 pub mod error;
 pub mod errores;
+pub mod estadisticas;
 pub mod imagenes;
 pub mod importar;
 pub mod instancias;
@@ -13,14 +20,27 @@ pub mod ipc;
 pub mod java;
 pub mod juego;
 pub mod limpieza;
+pub mod logros;
+mod logros_tabla;
+pub mod marcas;
+#[cfg(windows)]
+pub mod medios;
 pub mod microsoft;
-pub mod mods;
 pub mod modpacks;
+pub mod mods;
+pub mod mundos;
+pub mod nbt;
+pub mod nova;
+mod nova_huellas;
+pub mod nvb;
 pub mod optimizar;
 pub mod perfiles;
 pub mod red;
 pub mod registro;
+pub mod servidores;
 pub mod sistema;
+pub mod skins;
+pub mod streamer;
 pub mod versiones;
 
 use error::{Error, Result};
@@ -57,6 +77,27 @@ pub trait Host: Send + Sync {
     fn zoom(&self, _f: f64) {}
     fn acceso_directo(&self) -> Result<bool> {
         Ok(false)
+    }
+    fn abrir_archivo(&self, _p: &Path) -> Result<()> {
+        Ok(())
+    }
+    fn copiar_imagen(&self, _p: &Path) -> Result<()> {
+        Ok(())
+    }
+    /// Nunca borra del todo: si no hay papelera, es un error.
+    fn a_papelera(&self, p: &Path) -> Result<()> {
+        datos::borrar(p)
+    }
+    /// Quita el programa, su acceso directo y los enlaces `nova://`, y se cierra.
+    fn quitar_programa(&self) -> Result<()> {
+        Ok(())
+    }
+    /// Texto en el idioma elegido (el juego no conoce los del launcher).
+    fn traducir(&self, t: &str) -> String {
+        t.into()
+    }
+    fn idioma(&self) -> String {
+        "es".into()
     }
     /// Cierra el launcher y lo vuelve a abrir con estos argumentos.
     fn reiniciar(&self, _args: Vec<String>) {}
@@ -101,6 +142,17 @@ pub struct Core {
     pub(crate) fallos_pin: Mutex<HashMap<String, (u32, u64)>>,
     pub(crate) preparadas: Mutex<HashSet<String>>,
     pub(crate) mods_cache: mods::Memoria,
+    pub(crate) servidores: servidores::Memoria,
+    pub(crate) nova: nova::Memoria,
+    pub(crate) logros: logros::Memoria,
+    pub(crate) banco: banco::Memoria,
+    pub(crate) discord: discord::Memoria,
+    pub(crate) streamer: streamer::Memoria,
+    pub(crate) clips: clips::Memoria,
+    pub(crate) actualizacion: actualizar::Memoria,
+    pub(crate) cuenta_partidas: Mutex<()>,
+    /// Enlace `nova://` con el que se abrió el launcher.
+    pub enlace: Mutex<Option<String>>,
     /// Preparar versiones escribe en carpetas comunes: de una en una.
     pub(crate) preparando: Mutex<()>,
 }
@@ -126,10 +178,39 @@ impl Core {
             fallos_pin: Default::default(),
             preparadas: Default::default(),
             mods_cache: Default::default(),
+            servidores: Default::default(),
+            nova: Default::default(),
+            logros: Default::default(),
+            banco: Default::default(),
+            discord: Default::default(),
+            streamer: Default::default(),
+            clips: Default::default(),
+            actualizacion: Default::default(),
+            cuenta_partidas: Default::default(),
+            enlace: Mutex::new(enlace(args)),
             preparando: Default::default(),
         };
         c.dq.limite(c.cfg()["dlLimit"].as_f64().unwrap_or(0.0));
         Ok(Arc::new(c))
+    }
+
+    /// Lo que se pone en marcha con la ventana ya abierta: consultas y servicios que no deben retrasarla.
+    pub fn servicios(self: &Arc<Self>) {
+        let c = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            c.arrancar_discord();
+            c.arrancar_streamer();
+            c.logros_al_abrir();
+            c.ordenar_nova();
+            c.copias_pendientes();
+            c.cargar_remota();
+        });
+        self.vigilar_versiones();
+    }
+    /// Hay una instancia abriéndose (aún sin proceso).
+    pub fn abriendo(&self) -> bool {
+        candado(&self.ocupado).iter().any(|x| x.starts_with("jugar "))
     }
 
     pub fn estado(&self, t: impl Into<String>) {
@@ -221,6 +302,11 @@ impl Core {
     pub fn turno(&self, que: &str) -> Option<Turno<'_>> {
         candado(&self.ocupado).insert(que.into()).then(|| Turno(&self.ocupado, que.into()))
     }
+}
+
+/// Enlace de modpack que Windows pasa al abrir `nova://…`.
+pub fn enlace(args: &[String]) -> Option<String> {
+    args.iter().find(|a| a.len() < 201_000 && a.get(..7).is_some_and(|x| x.eq_ignore_ascii_case("nova://"))).cloned()
 }
 
 fn id_ok(s: &str) -> bool {

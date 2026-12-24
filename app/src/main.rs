@@ -6,11 +6,17 @@ mod ajustes;
 mod app;
 mod catalogo;
 mod controles;
+mod figura;
 mod fondo;
+mod foto;
 mod fuentes;
 mod icono;
 mod idioma;
 mod imagenes;
+mod lamina;
+mod mas;
+mod mas_ventanas;
+mod nova_menu;
 mod paginas;
 mod pintor;
 mod ventanas;
@@ -52,7 +58,7 @@ fn main() {
 
 fn arrancar(args: &[String]) -> Result<(), String> {
     let root = carpeta_datos().ok_or("Windows no indica la carpeta de datos")?;
-    let Some(aviso) = anfitrion::unica(&root) else { return Ok(()) };
+    let Some(aviso) = anfitrion::unica(&root, nova_core::enlace(args).as_deref()) else { return Ok(()) };
     let bucle = EventLoop::<Ev>::with_user_event().build().map_err(|e| e.to_string())?;
     let proxy = bucle.create_proxy();
     anfitrion::escuchar(aviso, proxy.clone());
@@ -78,6 +84,8 @@ struct Marco {
     app: App,
     pintor: Pintor,
     fondo: Fondo,
+    /// El fondo del menú de Nova, si se ha elegido verlo también aquí.
+    foto: Option<foto::Foto>,
     /// Lo último que dibujó la interfaz: al girar el disco se vuelve a poner encima sin recalcularla.
     prims: Vec<egui::ClippedPrimitive>,
     ppp: f32,
@@ -143,7 +151,10 @@ impl ApplicationHandler<Ev> for Programa {
                 el.exit();
                 return;
             }
-            Ev::Mostrar => m.mostrar(),
+            Ev::Mostrar => {
+                m.mostrar();
+                m.app.enlace_pendiente();
+            }
             Ev::Ventana(v) => match v {
                 Ventana::Minimizar => m.win.set_minimized(true),
                 Ventana::Maximizar => m.win.set_maximized(!m.win.is_maximized()),
@@ -180,7 +191,12 @@ impl ApplicationHandler<Ev> for Programa {
                 return;
             }
             WindowEvent::CloseRequested => return self.cerrar(el),
-            WindowEvent::Focused(f) => m.foco = *f,
+            WindowEvent::Focused(f) => {
+                m.foco = *f;
+                if *f {
+                    m.app.leer_fondo();
+                }
+            }
             WindowEvent::ScaleFactorChanged { .. } => icono::olvidar(),
             WindowEvent::HoveredFile(_) => m.app.arrastrando = true,
             WindowEvent::HoveredFileCancelled => m.app.arrastrando = false,
@@ -232,7 +248,7 @@ impl Programa {
         let mut ent = egui_winit::State::new(ctx.clone(), egui::ViewportId::ROOT, &*win, Some(win.scale_factor() as f32), win.theme(), Some(1024));
         ent.init_accesskit(el, &win, self.proxy.clone());
         let app = App::nueva(self.core.clone(), self.tx.clone(), self.rx.take().ok_or("sin canal")?, self.proxy.clone(), &ctx);
-        let mut m = Marco { win, sup, ctx, ent, app, pintor: Pintor::default(), fondo: Fondo::default(), prims: vec![], ppp: 1.0, tam: (0, 0), todo: true, filtro: String::new(), foco: true, prox_ui: None, ult_giro: Instant::now(), ult_ui: Instant::now() };
+        let mut m = Marco { win, sup, ctx, ent, app, pintor: Pintor::default(), fondo: Fondo::default(), foto: None, prims: vec![], ppp: 1.0, tam: (0, 0), todo: true, filtro: String::new(), foco: true, prox_ui: None, ult_giro: Instant::now(), ult_ui: Instant::now() };
         // el primer fotograma se pinta antes de enseñar la ventana: nunca se ve en blanco
         m.dibujar();
         m.win.set_visible(true);
@@ -240,6 +256,10 @@ impl Programa {
         m.win.request_redraw();
         let c = self.core.clone();
         self.core.arrancar_reloj();
+        self.core.servicios();
+        if std::env::var_os("NOVA_RUST_DIR").is_none() {
+            std::thread::spawn(anfitrion::abrir_enlaces);
+        }
         std::thread::spawn(move || c.podar_cache());
         Ok(m)
     }
@@ -271,10 +291,17 @@ impl Marco {
         self.tam.0 > 0 && self.win.is_visible() != Some(false) && self.win.is_minimized() != Some(true)
     }
 
+    /// Lo que cambia solo: el disco, o el vídeo entero.
+    fn zona(&self) -> Caja {
+        if self.foto.is_some() { Caja::new(0, 0, self.tam.0 as i32, self.tam.1 as i32) } else { self.fondo.zona() }
+    }
     /// Cada cuánto toca girar el disco; `None` si está parado.
     fn espera_giro(&self) -> Option<Duration> {
-        let f = self.app.fps(self.foco);
-        (f > 0 && !self.fondo.zona().vacia() && self.visible()).then(|| Duration::from_secs_f64(1.0 / f as f64))
+        let mut f = self.app.fps(self.foco) as f32;
+        if let Some(x) = &self.foto {
+            f = f.min(x.fps()?);
+        }
+        (f > 0.0 && !self.zona().vacia() && self.visible()).then(|| Duration::from_secs_f64(1.0 / f as f64))
     }
 
     fn dibujar(&mut self) {
@@ -311,7 +338,18 @@ impl Marco {
 
         let asp = self.aspecto();
         let filtro = self.app.cfg["cb"].as_str().unwrap_or("");
-        todo |= self.fondo.preparar(t.width as usize, t.height as usize, asp) || filtro != self.filtro;
+        if self.foto.as_ref().map(|f| &f.de) != self.app.fondo_menu.as_ref() {
+            self.foto = self.app.fondo_menu.as_deref().and_then(foto::Foto::abrir);
+            if self.foto.is_none() {
+                self.app.fondo_menu = None;
+            }
+            todo = true;
+        }
+        todo |= match &mut self.foto {
+            Some(f) => f.preparar(t.width as usize, t.height as usize, if self.app.hueco.is_some() { 190 } else { 110 }),
+            None => self.fondo.preparar(t.width as usize, t.height as usize, asp),
+        };
+        todo |= filtro != self.filtro;
         self.filtro.replace_range(.., filtro);
         let entera = Caja::new(0, 0, t.width as i32, t.height as i32);
         // se copia entera aunque se pinte un trozo: Windows puede haber perdido lo que había (al restaurar la ventana, por ejemplo)
@@ -322,8 +360,14 @@ impl Marco {
         let ya = Instant::now();
         let k = (ya - self.ult_giro).as_secs_f32().min(0.2) * 60.0;
         self.ult_giro = ya;
-        self.fondo.girar(k * self.app.velocidad());
-        self.presentar(self.fondo.zona(), self.fondo.zona());
+        if let Some(f) = &mut self.foto {
+            if !f.avanzar(k / 60.0) {
+                return;
+            }
+        } else {
+            self.fondo.girar(k * self.app.velocidad());
+        }
+        self.presentar(self.zona(), self.zona());
     }
     fn presentar(&mut self, z: Caja, copia: Caja) {
         let (w, h) = self.tam;
@@ -334,7 +378,10 @@ impl Marco {
         }
         let Ok(mut b) = self.sup.buffer_mut() else { return };
         if !z.vacia() {
-            self.fondo.pintar(&mut b, z);
+            match &self.foto {
+                Some(f) => f.pintar(&mut b, z),
+                None => self.fondo.pintar(&mut b, z),
+            }
             self.pintor.pintar(&mut b, w as usize, z, &self.prims, self.ppp);
             pintor::filtrar(&mut b, w as usize, z, self.app.cfg["cb"].as_str().unwrap_or(""));
         }

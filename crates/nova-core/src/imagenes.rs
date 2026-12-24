@@ -6,6 +6,27 @@ const SERVIDORES: [&str; 7] = ["launchercontent.mojang.com", "minotar.net", "cdn
 const MAX: u64 = 5_000_000;
 
 impl Core {
+    /// Imagen que ya está en este PC (capturas, iconos de mundos y skins) o que venía dentro de otra respuesta (iconos de servidores).
+    pub fn imagen_local(&self, u: &str) -> Option<Vec<u8>> {
+        if let Some(d) = u.strip_prefix("data:image/png;base64,") {
+            use base64::Engine;
+            return base64::engine::general_purpose::STANDARD.decode(d.trim()).ok();
+        }
+        let p = std::path::Path::new(u.strip_prefix("file:")?);
+        // solo lo de la carpeta del launcher
+        if !p.canonicalize().ok()?.starts_with(self.root.canonicalize().ok()?) {
+            return None;
+        }
+        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
+            let i = crate::medios::Video::abrir(p).ok()?.hasta(0.5).ok()??;
+            let mut o = std::io::Cursor::new(vec![]);
+            i.write_to(&mut o, image::ImageFormat::Bmp).ok()?;
+            return Some(o.into_inner());
+        }
+        let n = std::fs::metadata(p).ok()?.len();
+        (n <= 40 << 20).then(|| std::fs::read(p).ok()).flatten()
+    }
+
     /// Devuelve (tipo, contenido), o el código HTTP del fallo.
     pub fn imagen(&self, u: &str) -> Result<(String, Vec<u8>), u16> {
         let x = url::Url::parse(u).map_err(|_| 400u16)?;

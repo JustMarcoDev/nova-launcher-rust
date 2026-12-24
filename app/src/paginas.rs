@@ -4,7 +4,7 @@ use crate::catalogo::{self as cat, Busca, Hit};
 use crate::controles::*;
 use crate::idioma::t;
 use crate::imagenes::SOMBRA;
-use crate::{ajustes, icono, ventanas};
+use crate::{ajustes, icono, mas, mas_ventanas, ventanas};
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Layout, Margin, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder};
 use nova_core::{ipc, Core};
 use serde_json::{json, Value};
@@ -44,10 +44,12 @@ pub struct Paginas {
     pub mods: Catalogo,
     pub consola: Consola,
     pub ayuda: Ayuda,
+    pub mas: mas::Mas,
     iq: String,
     etiqueta: String,
 }
 pub struct Catalogo {
+    cf: bool,
     pub clase: String,
     pub q: String,
     cat: String,
@@ -63,7 +65,7 @@ pub struct Catalogo {
 }
 impl Default for Catalogo {
     fn default() -> Self {
-        Self { clase: "mod".into(), q: String::new(), cat: String::new(), orden: "relevance".into(), compat: [true, false, true, true], l: vec![], total: 0, turno: 0, buscar_en: None, para: None, info: String::new(), estado: HashMap::new() }
+        Self { cf: false, clase: "mod".into(), q: String::new(), cat: String::new(), orden: "relevance".into(), compat: [true, false, true, true], l: vec![], total: 0, turno: 0, buscar_en: None, para: None, info: String::new(), estado: HashMap::new() }
     }
 }
 pub struct Consola {
@@ -100,6 +102,10 @@ impl Ayuda {
 
 pub fn entrar(a: &mut App, p: Pag) {
     a.img.vaciar();
+    mas::cargar(a, p);
+    if p == Pag::Ajustes {
+        a.aj.menu.olvidar();
+    }
     if p != Pag::Mods {
         a.p.mods.l = vec![];
     } else {
@@ -124,6 +130,12 @@ pub fn ui(a: &mut App, ui: &mut Ui) {
                 Pag::Mods => mods(a, ui),
                 Pag::Instancias => instancias(a, ui),
                 Pag::Redes => redes(a, ui),
+                Pag::Servidores => mas::servidores(a, ui),
+                Pag::Mundos => mas::mundos(a, ui),
+                Pag::Logros => mas::logros(a, ui),
+                Pag::Perfil => mas::perfil(a, ui),
+                Pag::Estadisticas => mas::estadisticas(a, ui),
+                Pag::Skin => mas::skin(a, ui),
                 Pag::Ayuda => ayuda(a, ui),
                 _ => ajustes::ui(a, ui),
             }
@@ -134,6 +146,14 @@ pub fn ui(a: &mut App, ui: &mut Ui) {
 // ---- Inicio ----
 fn inicio(a: &mut App, ui: &mut Ui) {
     let g = tm();
+    // aviso del creador para todos (una avería, por ejemplo)
+    let av = a.remota["aviso"].clone();
+    if av.is_object() && av["id"] != a.cfg["avisoVisto"] {
+        aviso(ui, match av["nivel"].as_str() { Some("error") => ROJO, Some("aviso") => AMARILLO, _ => g.ac }, av["texto"].as_str().unwrap_or(""));
+        if mini(ui, "Entendido", Tipo::Normal) {
+            a.guarda(json!({"avisoVisto": av["id"]}));
+        }
+    }
     let n = a.cuenta()["name"].as_str().unwrap_or("").to_string();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -441,7 +461,7 @@ fn buscar(a: &mut App, mas: bool, fresco: bool) {
     let k = cat::CLASES.iter().position(|x| x.0 == m.clase).unwrap_or(0);
     m.para = m.compat[k].then_some((mc, ld));
     m.info = "Buscando…".into();
-    let b = Busca { clase: m.clase.clone(), q: m.q.trim().into(), cat: m.cat.clone(), orden: m.orden.clone(), desde: m.l.len(), para: m.para.clone(), fresco };
+    let b = Busca { cf: m.cf, clase: m.clase.clone(), q: m.q.trim().into(), cat: m.cat.clone(), orden: m.orden.clone(), desde: m.l.len(), para: m.para.clone(), fresco };
     let n = m.turno;
     a.tarea(move |c| cat::buscar(c, &b), move |a, r| {
         let m = &mut a.p.mods;
@@ -473,6 +493,11 @@ fn mods(a: &mut App, ui: &mut Ui) {
         a.p.mods.estado.clear();
         ya = true;
     }
+    if let Some(n) = chips(ui, [("mr", "Modrinth".to_string(), true), ("cf", "CurseForge".to_string(), true)], if a.p.mods.cf { "cf" } else { "mr" }) {
+        a.p.mods.cf = n == "cf";
+        a.p.mods.cat.clear();
+        ya = true;
+    }
     let mut fresco = false;
     ui.horizontal_wrapped(|ui| {
         let r = campo(ui, "q", &mut a.p.mods.q, "Buscar mods, modpacks, shaders…", 320.0);
@@ -493,7 +518,9 @@ fn mods(a: &mut App, ui: &mut Ui) {
     });
     let c = a.p.mods.cat.clone();
     let l = std::iter::once(("", "Todas".to_string(), true)).chain(cat::categorias(&a.p.mods.clase).iter().map(|x| (x.0, x.1.to_string(), true)));
-    if let Some(n) = chips(ui, l, &c) {
+    if a.p.mods.cf {
+        // CurseForge no tiene estas categorías
+    } else if let Some(n) = chips(ui, l, &c) {
         a.p.mods.cat = n;
         ya = true;
     }
@@ -526,7 +553,9 @@ fn mods(a: &mut App, ui: &mut Ui) {
     }
     if let Some(h) = pulsa {
         let k = a.p.mods.clase.clone();
-        if k == "modpack" { a.abre(ventanas::VersionPack::nueva(h)) } else { a.abre(ventanas::Instalar::nuevo(h, k)) }
+        if k == "modpack" && !h.web.is_empty() {
+            a.orden("open", json!(h.web));
+        } else if k == "modpack" { a.abre(ventanas::VersionPack::nueva(h)) } else { a.abre(ventanas::Instalar::nuevo(h, k)) }
     }
 }
 fn ficha(a: &App, ui: &mut Ui, r: Rect, i: usize) -> bool {
@@ -559,7 +588,7 @@ fn ficha(a: &App, ui: &mut Ui, r: Rect, i: usize) -> bool {
     let ct = h.c.iter().map(|c| t(c)).collect::<Vec<_>>().join(" · ");
     ui.painter().galley(pos2(d.left(), y + 9.0), linea(&ct, 11.0, g.ac, false, d.width(), 1), g.m);
     let e = a.p.mods.estado.get(&h.id);
-    let normal = if a.p.mods.clase == "modpack" { "Crear instancia" } else { "Instalar" };
+    let normal = if a.p.mods.clase == "modpack" { if a.p.mods.cf { "Abrir en CurseForge" } else { "Crear instancia" } } else { "Instalar" };
     let b = Rect::from_min_max(pos2(d.left(), d.bottom() - 30.0), d.max);
     let libre = e.is_none_or(|e| e.contains('✓'));
     ui.scope_builder(UiBuilder::new().max_rect(b), |ui| si(ui, libre, |ui| mini(ui, e.map_or(normal, |e| e), Tipo::Normal))).inner
@@ -576,6 +605,13 @@ fn instancias(a: &mut App, ui: &mut Ui) {
         }
         if boton(ui, "Otros launchers") {
             let m = ventanas::Importar::nuevo(a);
+            a.abre(m);
+        }
+        if boton(ui, "Añadir modpack") {
+            a.abre(mas_ventanas::Anadir::default());
+        }
+        if boton(ui, "Capturas") {
+            let m = mas_ventanas::Capturas::nueva(a, "all");
             a.abre(m);
         }
         if boton(ui, "Importar") {

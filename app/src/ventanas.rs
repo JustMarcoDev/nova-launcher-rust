@@ -21,18 +21,18 @@ pub trait Modal {
     }
     fn ui(&mut self, a: &mut App, ui: &mut Ui);
 }
-const ANCHA: f32 = 760.0;
+pub const ANCHA: f32 = 760.0;
 const ICONOS: [&str; 12] = ["box", "puzzle", "rocket", "game", "heart", "bolt", "orbit", "cup", "globe", "chip", "server", "code"];
 const COLORES: [&str; 8] = ["#2ee06f", "#4fa8ff", "#a78bfa", "#f472b6", "#fb923c", "#facc15", "#f87171", "#94a3b8"];
 const COLORES_PERFIL: [&str; 8] = ["#2ee06f", "#4fa8ff", "#ff9f2e", "#a78bfa", "#f472b6", "#22d3ee", "#f5c542", "#ef4444"];
 
-fn s<'a>(v: &'a Value, k: &str) -> &'a str {
+pub fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
 }
-fn lista(v: &Value) -> &[Value] {
+pub fn lista(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], |l| l)
 }
-fn cab(a: &mut App, ui: &mut Ui, ic: &str, c: Color32, tit: &str, sub: &str, cerrar: bool) {
+pub fn cab(a: &mut App, ui: &mut Ui, ic: &str, c: Color32, tit: &str, sub: &str, cerrar: bool) {
     let mut x = false;
     let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
     cuadro_en(ui, Rect::from_min_size(q.min + vec2(0.0, 2.0), vec2(44.0, 44.0)), ic, c);
@@ -51,11 +51,11 @@ fn cab(a: &mut App, ui: &mut Ui, ic: &str, c: Color32, tit: &str, sub: &str, cer
         a.cierra();
     }
 }
-fn cab_inst(a: &mut App, ui: &mut Ui, i: &Value, tit: &str, sub: &str) {
+pub fn cab_inst(a: &mut App, ui: &mut Ui, i: &Value, tit: &str, sub: &str) {
     let ic = icono::conocido(s(i, "icon")).unwrap_or("box");
     cab(a, ui, ic, color(s(i, "color")).unwrap_or(tm().ac), tit, sub, true);
 }
-fn cerrar_pie(a: &mut App, ui: &mut Ui, n: &str) {
+pub fn cerrar_pie(a: &mut App, ui: &mut Ui, n: &str) {
     pie(ui, |ui| if principal(ui, n) { a.cierra() });
 }
 
@@ -365,7 +365,8 @@ impl Modal for Asistente {
     }
 }
 pub struct Novedades;
-const HISTORIAL: [(&str, &[&str]); 2] = [
+const HISTORIAL: [(&str, &[&str]); 3] = [
+    ("1.0.1 · Todo lo de Nova Launcher 0.2.20-beta.6, en Rust", &["Pestañas nuevas: Servidores, Mundos, Logros, Perfil, Estadísticas y Skin.", "Menú de Nova dentro del juego, con sus ajustes, fondos propios y perfiles del HUD.", "Capturas y clips de los últimos 30 s, copias de seguridad de los mundos y modpacks compartidos con un enlace.", "Prueba de rendimiento, modo batería, overlay para OBS, estado en Discord y mods de CurseForge.", "El launcher se actualiza solo desde GitHub y comprueba cada descarga."]),
     ("1.0.0 · Interfaz nativa en Rust", &["La ventana ya no usa WebView2 ni JavaScript: todo el launcher es un solo programa en Rust.", "Gasta mucha menos memoria y solo se vuelve a dibujar cuando algo cambia."]),
     ("0.1.0 · Primera versión en Rust", &["Instancias, perfiles con PIN y cuentas, con los datos en su propia carpeta: no toca la del Nova Launcher original.", "Java automático y descargas que se reanudan y se comprueban.", "Vanilla, Fabric, Forge y NeoForge.", "Mods, modpacks, shaders y texturas de Modrinth.", "Consola, análisis de cierres, diagnóstico, limpieza, temas e idiomas."]),
 ];
@@ -941,6 +942,26 @@ impl Modal for Opciones {
             self.lista(ui, "gpu", &[("", "Automática"), ("high", "Usar la más potente")]);
             suave(ui, "En portátiles con dos tarjetas gráficas obliga a Java a usar la dedicada (Windows 10/11).");
         });
+        campo_con(ui, "Menú de Nova", |ui| {
+            let mut v = if self.e["noNova"] == true { "1" } else { "" }.to_string();
+            if selector(ui, "noNova", &mut v, &[(String::new(), "Activado".into()), ("1".into(), "Jugar sin el menú de Nova".into())], 240.0) {
+                self.e["noNova"] = json!(v == "1");
+            }
+            suave(ui, "Salida rápida si el menú da problemas con un mod o servidor. También puedes mantener Mayús al pulsar Jugar.");
+        });
+        campo_con(ui, "Copias automáticas", |ui| {
+            self.lista(ui, "bkFreq", &[("", "Nunca"), ("daily", "Diaria"), ("3d", "Cada 3 días"), ("weekly", "Semanal")]);
+            if !s(&self.e, "bkFreq").is_empty() {
+                let mut v = self.e["bkMax"].as_f64().unwrap_or(5.0);
+                ui.horizontal(|ui| {
+                    if deslizador(ui, &mut v, 1.0, 50.0, 1.0, 180.0, "Máximo de copias automáticas").0 {
+                        self.e["bkMax"] = json!(v as u64);
+                    }
+                    dato(ui, &format!("{}: {v}", t("Máximo de copias automáticas")), 12.0, tm().m, false);
+                });
+            }
+            suave(ui, "Se hacen al abrir el launcher y al cerrar el juego, nunca con la instancia abierta. Al pasar el máximo se borran las automáticas más antiguas; las manuales no se tocan.");
+        });
         if s(&i, "ld") != "Vanilla" {
             campo_con(ui, &format!("Versión de {}", s(&i, "ld")), |ui| {
                 let mut l = vec![(String::new(), "Automática (recomendada)".to_string())];
@@ -979,6 +1000,23 @@ impl Modal for Opciones {
             if mini(ui, "Duplicar", Tipo::Normal) {
                 a.abre(Duplicar { i: i.clone(), ya: false });
             }
+            if mini(ui, "Compartir modpack", Tipo::Normal) {
+                let m = crate::mas_ventanas::Compartir::nuevo(a, &id);
+                a.abre(m);
+            }
+            if mini(ui, "Mundos", Tipo::Normal) {
+                a.cierra();
+                a.ve(Pag::Mundos);
+                a.p.mas.mundo_de = id.clone();
+            }
+            if mini(ui, "Capturas", Tipo::Normal) {
+                let m = crate::mas_ventanas::Capturas::nueva(a, &id);
+                a.abre(m);
+            }
+            if mini(ui, "Copias de seguridad", Tipo::Normal) {
+                let m = crate::mas_ventanas::Copias::nueva(a, &id);
+                a.abre(m);
+            }
             if mini(ui, "Exportar…", Tipo::Normal) {
                 a.abre(Exportar { i: i.clone(), clase: "mrpack".into(), mundos: false, r: None });
             }
@@ -1001,7 +1039,7 @@ impl Modal for Opciones {
         pie(ui, |ui| {
             if principal(ui, "Guardar") {
                 let mut p = json!({"tags": self.tags});
-                for k in ["name", "icon", "color", "ram", "javaPath", "jvmPreset", "gpu", "note", "loaderVersion"] {
+                for k in ["name", "icon", "color", "ram", "javaPath", "jvmPreset", "gpu", "note", "loaderVersion", "noNova", "bkFreq", "bkMax"] {
                     if !self.e[k].is_null() && !(k == "name" && s(&self.e, k).trim().is_empty()) {
                         p[k] = self.e[k].clone();
                     }
@@ -1165,13 +1203,14 @@ impl Modal for Importar {
 // ---- Antes y después de jugar ----
 pub struct Revision {
     id: String,
-    mundo: String,
+    /// Mundo o servidor al que se iba a entrar.
+    en: Value,
     r: Value,
     ya: Option<Espera<Result<Value>>>,
 }
 impl Revision {
-    pub fn nueva(id: String, mundo: String, r: Value) -> Self {
-        Self { id, mundo, r, ya: None }
+    pub fn nueva(id: String, en: Value, r: Value) -> Self {
+        Self { id, en, r, ya: None }
     }
 }
 impl Modal for Revision {
@@ -1213,7 +1252,7 @@ impl Modal for Revision {
                         return;
                     }
                     a.cierra();
-                    a.lanzar(&self.id, &self.mundo);
+                    a.lanzar_en(&self.id, self.en.clone());
                 }
                 Err(e) => a.flash(e.msg),
             }
@@ -1222,7 +1261,7 @@ impl Modal for Revision {
         pie(ui, |ui| {
             let juega = |a: &mut App, x: &Self| {
                 a.cierra();
-                a.abrir_juego(x.id.clone(), x.mundo.clone());
+                a.abrir_juego(x.id.clone(), x.en.clone());
             };
             if !malos.is_empty() && si(ui, libre, |ui| principal(ui, "Desactivar los problemáticos y jugar")) {
                 let f: HashSet<&str> = malos.iter().map(|p| s(p, "file")).collect();
@@ -1280,6 +1319,10 @@ impl Modal for Fallo {
             }
             if !s(c, "report").is_empty() && boton(ui, "Ver crash-report") {
                 a.orden("log:open", c["report"].clone());
+            }
+            if si(ui, !a.jugando, |ui| boton(ui, "Jugar en modo seguro")) {
+                a.cierra();
+                a.lanzar_en(id, json!({"safe": true}));
             }
             if boton(ui, "Abrir registro") {
                 a.orden("log:open", c["file"].clone());
@@ -1647,7 +1690,7 @@ impl Anadir {
             let d = json!({"id": self.i["id"], "dir": cat::carpeta(&self.clase)});
             self.tiene = Some(a.espera(move |c| ipc::atender(c, "mods:projects", &d)));
         }
-        let b = Busca { clase: self.clase.clone(), q: self.q.trim().into(), cat: String::new(), orden: "relevance".into(), desde: self.l.len(), para: Some((s(&self.i, "mc").into(), s(&self.i, "ld").into())), fresco: false };
+        let b = Busca { cf: false, clase: self.clase.clone(), q: self.q.trim().into(), cat: String::new(), orden: "relevance".into(), desde: self.l.len(), para: Some((s(&self.i, "mc").into(), s(&self.i, "ld").into())), fresco: false };
         self.busca = Some(a.espera(move |c| cat::buscar(c, &b)));
     }
 }
@@ -2005,7 +2048,7 @@ impl Paleta {
         let ahora = ctx.input(|i| i.time);
         if self.en.is_some_and(|e| e <= ahora) {
             self.en = None;
-            let b = Busca { clase: "mod".into(), q: self.q.trim().into(), cat: String::new(), orden: "relevance".into(), desde: 0, para: None, fresco: false };
+            let b = Busca { cf: false, clase: "mod".into(), q: self.q.trim().into(), cat: String::new(), orden: "relevance".into(), desde: 0, para: None, fresco: false };
             self.busca = Some(a.espera(move |c| cat::buscar(c, &b).map(|r| r.0.into_iter().take(5).map(|h| h.t).collect()).unwrap_or_default()));
         } else if let Some(e) = self.en {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(e - ahora));

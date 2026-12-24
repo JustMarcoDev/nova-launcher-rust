@@ -41,6 +41,9 @@ pub fn limpiar(q: &Value) -> Map<String, Value> {
             },
             "gpu" => json!(if v == "high" { "high" } else { "" }),
             "jvmPreset" => json!(v.as_str().filter(|x| ["rendimiento", "tirones"].contains(x)).unwrap_or("")),
+            "noNova" => json!(*v == true),
+            "bkFreq" => json!(v.as_str().filter(|x| ["daily", "3d", "weekly"].contains(x)).unwrap_or("")),
+            "bkMax" => json!(v.as_u64().unwrap_or(5).clamp(1, 50)),
             "note" => json!(corto(v, 600)),
             "tags" => {
                 let l: Vec<String> = match v {

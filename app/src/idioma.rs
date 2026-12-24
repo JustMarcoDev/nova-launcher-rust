@@ -131,6 +131,21 @@ pub fn t(s: &str) -> String {
         r
     })
 }
+/// El de la ventana, para los demás hilos: cada uno tiene su propio diccionario.
+static ELEGIDO: std::sync::RwLock<&'static str> = std::sync::RwLock::new("es");
+pub fn actual() -> &'static str {
+    ELEGIDO.read().map_or("es", |a| *a)
+}
+/// Traduce desde un hilo que no es el de la ventana.
+pub fn t_hilo(s: &str) -> String {
+    let id = actual();
+    D.with(|d| {
+        if d.borrow().actual != id {
+            *d.borrow_mut() = Diccionario::cargar(id);
+        }
+    });
+    t(s)
+}
 pub fn del_sistema() -> &'static str {
     let mut b = [0u16; 85];
     // SAFETY: el búfer tiene el tamaño que se indica (LOCALE_NAME_MAX_LENGTH).
@@ -148,6 +163,9 @@ fn de_windows(n: &str) -> &'static str {
 /// `auto` o un idioma concreto.
 pub fn elegir(v: &str) {
     let id = IDIOMAS.iter().map(|x| x.0).find(|x| *x == v).unwrap_or_else(|| if v == "auto" || v.is_empty() { del_sistema() } else { "es" });
+    if let Ok(mut a) = ELEGIDO.write() {
+        *a = id;
+    }
     D.with(|d| {
         if d.borrow().actual != id {
             *d.borrow_mut() = Diccionario::cargar(id);

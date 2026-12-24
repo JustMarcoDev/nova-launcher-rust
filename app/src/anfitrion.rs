@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use windows_sys::core::PCWSTR;
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem as fs;
-use windows_sys::Win32::System::{Memory as mem, Threading as th};
+use windows_sys::Win32::System::{Memory as mem, Registry as rg, Threading as th};
 use windows_sys::Win32::UI::{Shell as sh, WindowsAndMessaging as wm};
 use winit::event_loop::EventLoopProxy;
 
@@ -33,6 +33,8 @@ impl From<accesskit_winit::Event> for Ev {
 
 /// Se cerró la ventana con Minecraft abierto: el launcher termina cuando lo haga el juego.
 pub static SALIR: AtomicBool = AtomicBool::new(false);
+/// Aquí deja una segunda copia del programa el enlace con el que la han abierto.
+pub const ENLACE: &str = "enlace.txt";
 pub static HWND: AtomicIsize = AtomicIsize::new(0);
 
 pub fn ancho(s: &str) -> Vec<u16> {
@@ -78,7 +80,7 @@ impl Host for Anfitrion {
     }
     fn notificar(&self, titulo: &str, texto: &str) {
         let (a, b) = (titulo.to_string(), texto.to_string());
-        std::thread::spawn(move || globo(&crate::idioma::t(&a), &crate::idioma::t(&b)));
+        std::thread::spawn(move || globo(&crate::idioma::t_hilo(&a), &crate::idioma::t_hilo(&b)));
     }
     fn abrir_carpeta(&self, p: &Path) -> Result<()> {
         ejecutar(&p.to_string_lossy())
@@ -110,6 +112,45 @@ impl Host for Anfitrion {
         if a != Ventana::Mostrar || !SALIR.load(SeqCst) {
             self.ev(Ev::Ventana(a));
         }
+    }
+    fn abrir_archivo(&self, p: &Path) -> Result<()> {
+        ejecutar(&p.to_string_lossy())
+    }
+    fn copiar_imagen(&self, p: &Path) -> Result<()> {
+        let i = image::open(p).map_err(|_| Error::new("No se pudo leer la imagen"))?.into_rgba8();
+        let d = arboard::ImageData { width: i.width() as usize, height: i.height() as usize, bytes: i.into_raw().into() };
+        arboard::Clipboard::new().and_then(|mut c| c.set_image(d)).map_err(|e| Error::new(format!("Windows no ha podido completarlo ({e})")))
+    }
+    fn a_papelera(&self, p: &Path) -> Result<()> {
+        // la lista de rutas acaba en dos ceros
+        let mut n = ancho(&p.to_string_lossy().replace('/', "\\"));
+        n.push(0);
+        // SAFETY: estructura puesta a cero, con una cadena que vive durante la llamada.
+        let (r, no) = unsafe {
+            let mut o: sh::SHFILEOPSTRUCTW = std::mem::zeroed();
+            o.wFunc = sh::FO_DELETE;
+            o.pFrom = n.as_ptr();
+            // si no cabe en la papelera, Windows pregunta antes de borrarlo del todo
+            o.fFlags = (sh::FOF_ALLOWUNDO | sh::FOF_NOCONFIRMATION | sh::FOF_SILENT | sh::FOF_NOERRORUI | sh::FOF_WANTNUKEWARNING) as u16;
+            (sh::SHFileOperationW(&mut o), o.fAnyOperationsAborted != 0)
+        };
+        if r != 0 || no || p.exists() { Err(Error::new("Windows no ha podido moverlo a la papelera")) } else { Ok(()) }
+    }
+    fn quitar_programa(&self) -> Result<()> {
+        olvidar_enlaces();
+        // el programa no puede quitarse a sí mismo mientras está abierto: lo hace un guion en cuanto se cierra
+        let guion = "Wait-Process -Id ([int]$env:NOVA_PID) -Timeout 60 -ErrorAction SilentlyContinue;$w=New-Object -ComObject WScript.Shell;$l=Join-Path $w.SpecialFolders.Item('Desktop') 'Nova Launcher Rust.lnk';\
+            if((Test-Path -LiteralPath $l) -and ($w.CreateShortcut($l).TargetPath -eq $env:NOVA_EXE)){Remove-Item -LiteralPath $l};Add-Type -AssemblyName Microsoft.VisualBasic;\
+            [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:NOVA_EXE,'OnlyErrorDialogs','SendToRecycleBin')";
+        sistema::orden(Path::new("powershell.exe")).args(["-NoProfile", "-NonInteractive", "-Command", guion]).env("NOVA_EXE", std::env::current_exe()?).env("NOVA_PID", std::process::id().to_string()).spawn()?;
+        self.ev(Ev::Salir);
+        Ok(())
+    }
+    fn traducir(&self, s: &str) -> String {
+        crate::idioma::t_hilo(s)
+    }
+    fn idioma(&self) -> String {
+        crate::idioma::actual().into()
     }
     fn acceso_directo(&self) -> Result<bool> {
         let exe = std::env::current_exe()?;
@@ -151,14 +192,56 @@ fn globo(titulo: &str, texto: &str) {
     }
 }
 
+// ---- enlaces nova:// ----
+const CLASE: &str = "Software\\Classes\\nova";
+fn leer_reg(k: &str, v: &str) -> Option<String> {
+    let (k, v, mut b) = (ancho(k), ancho(v), [0u16; 1024]);
+    let mut n = 2048u32;
+    // SAFETY: cadenas acabadas en cero y un hueco del tamaño que se indica.
+    let r = unsafe { rg::RegGetValueW(rg::HKEY_CURRENT_USER, k.as_ptr(), v.as_ptr(), rg::RRF_RT_REG_SZ, null_mut(), b.as_mut_ptr().cast(), &mut n) };
+    (r == 0).then(|| String::from_utf16_lossy(&b[..(n as usize / 2).saturating_sub(1).min(1024)]))
+}
+fn poner_reg(k: &str, v: &str, x: &str) {
+    let (k, v, x) = (ancho(k), ancho(v), ancho(x));
+    // SAFETY: cadenas acabadas en cero, con su tamaño en bytes.
+    unsafe { rg::RegSetKeyValueW(rg::HKEY_CURRENT_USER, k.as_ptr(), v.as_ptr(), rg::REG_SZ, x.as_ptr().cast(), (x.len() * 2) as u32) };
+}
+/// Programa que abre hoy los enlaces `nova://`.
+fn dueno() -> Option<PathBuf> {
+    let c = leer_reg(&format!("{CLASE}\\shell\\open\\command"), "")?;
+    Some(PathBuf::from(c.strip_prefix('"')?.split('"').next()?))
+}
+/// Los modpacks compartidos se abren con este programa, salvo que ya los abra otro (el Nova Launcher original, por ejemplo).
+pub fn abrir_enlaces() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let d = dueno();
+    if d.as_ref().is_some_and(|d| *d == exe || d.is_file() && leer_reg(CLASE, "NovaRust").is_none()) {
+        return;
+    }
+    poner_reg(CLASE, "", "URL:Nova Launcher");
+    poner_reg(CLASE, "URL Protocol", "");
+    poner_reg(CLASE, "NovaRust", "1");
+    poner_reg(&format!("{CLASE}\\shell\\open\\command"), "", &format!("\"{}\" \"%1\"", exe.display()));
+}
+fn olvidar_enlaces() {
+    if leer_reg(CLASE, "NovaRust").is_some() && dueno() == std::env::current_exe().ok() {
+        let k = ancho(CLASE);
+        // SAFETY: cadena acabada en cero; solo se borra lo que creó este programa.
+        unsafe { rg::RegDeleteTreeW(rg::HKEY_CURRENT_USER, k.as_ptr()) };
+    }
+}
+
 /// Una sola copia por carpeta de datos. Si ya hay otra abierta, le pide que se muestre y devuelve `false`.
-pub fn unica(root: &Path) -> Option<HANDLE> {
+pub fn unica(root: &Path, enlace: Option<&str>) -> Option<HANDLE> {
     let clave = nova_core::datos::sha1_hex(root.to_string_lossy().to_lowercase().as_bytes());
     let n = ancho(&format!("Local\\NovaLauncherRust-{clave}"));
     // SAFETY: nombre acabado en cero; el identificador se conserva hasta que el programa termina.
     unsafe {
         let h = th::CreateEventW(std::ptr::null(), 0, 0, n.as_ptr());
         if !h.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
+            if let Some(e) = enlace {
+                let _ = std::fs::write(root.join(ENLACE), e);
+            }
             wm::AllowSetForegroundWindow(wm::ASFW_ANY);
             th::SetEvent(h);
             CloseHandle(h);

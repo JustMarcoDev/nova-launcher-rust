@@ -55,7 +55,17 @@ impl Imagenes {
             std::thread::spawn(move || loop {
                 let Ok(k) = ({ rx.lock().unwrap_or_else(|e| e.into_inner()).recv() }) else { break };
                 // una imagen estropeada no debe parar las demás
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.imagen(k.0.trim_end_matches(SOMBRA)).ok().and_then(|x| preparar(&x.1, k.1, k.2, k.0.ends_with(SOMBRA))))).ok().flatten();
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Option<ColorImage> {
+                    let u = k.0.trim_end_matches(SOMBRA);
+                    if let Some(f) = u.strip_prefix("skin:") {
+                        // la cara de una skin guardada
+                        let c = crate::figura::cara(&crate::figura::leer(std::path::Path::new(f))?);
+                        let i = image::imageops::resize(&c, k.1, k.2, image::imageops::FilterType::Nearest);
+                        return Some(ColorImage::from_rgba_unmultiplied([k.1 as usize, k.2 as usize], &i));
+                    }
+                    let b = if u.starts_with("https:") { core.imagen(u).ok().map(|x| x.1) } else { core.imagen_local(u) };
+                    b.and_then(|b| preparar(&b, k.1, k.2, k.0.ends_with(SOMBRA)))
+                })).ok().flatten();
                 listo(k, r);
             });
         }

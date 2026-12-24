@@ -171,7 +171,9 @@ impl Core {
                     return Err(e);
                 }
             }
-            match self.trozos(url, &part, &meta, &o, &contados) {
+            // el último intento va a un servidor alternativo, si lo hay y la huella permite fiarse de lo que llegue
+            let otro = if i == 3 && o.huella.is_some() { crate::red::espejo(url) } else { None };
+            match self.trozos(otro.as_deref().unwrap_or(url), &part, &meta, &o, &contados) {
                 Ok(n) => {
                     if let Some(h) = &o.huella {
                         if !h.coincide(&part)? {

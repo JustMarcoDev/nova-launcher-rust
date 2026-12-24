@@ -24,6 +24,11 @@ impl Red {
         Ok(Red { http, copia: root.join("cache").join("net"), en_linea: Mutex::new(None) })
     }
 
+    /// Bytes de un servidor alternativo, solo si la huella coincide.
+    fn del_espejo(&self, u: &str, h: Option<&Huella>) -> Option<Vec<u8>> {
+        let Some(Huella::Sha1(w)) = h else { return None };
+        self.pedir(&espejo(u)?).ok().filter(|b| sha1_hex(b) == w.to_lowercase())
+    }
     fn pedir(&self, u: &str) -> Result<Vec<u8>> {
         let r = self.http.get(u).send()?;
         if !r.status().is_success() {
@@ -62,7 +67,7 @@ impl Red {
         }
         match std::fs::read(&f) {
             Ok(b) if vale(&b) => Ok(b),
-            _ => Err(err),
+            _ => self.del_espejo(u, h).ok_or(err),
         }
     }
     pub fn json(&self, u: &str) -> Result<Value> {
@@ -103,10 +108,10 @@ pub fn permitida(u: &str) -> Result<()> {
     }
     Ok(())
 }
-/// Descargas que pide la interfaz: solo archivos de Modrinth.
+/// Descargas que pide la interfaz: solo archivos de Modrinth y de CurseForge.
 pub fn descarga_permitida(u: &str) -> Result<()> {
     let x = url::Url::parse(u).map_err(|_| Error::new("Enlace no válido"))?;
-    if x.scheme() != "https" || x.port().is_some() || x.host_str() != Some("cdn.modrinth.com") {
+    if x.scheme() != "https" || x.port().is_some() || x.host_str() != Some("cdn.modrinth.com") && !x.host_str().is_some_and(|h| ["edge.forgecdn.net", "mediafilez.forgecdn.net"].contains(&h)) {
         bail!("Enlace de descarga no permitido");
     }
     Ok(())
@@ -114,6 +119,16 @@ pub fn descarga_permitida(u: &str) -> Result<()> {
 /// Servidores que un modpack de Modrinth puede usar, según la especificación de `.mrpack`.
 pub fn descarga_de_modpack(u: &str) -> bool {
     url::Url::parse(u).is_ok_and(|x| x.scheme() == "https" && x.port().is_none() && matches!(x.host_str(), Some("cdn.modrinth.com" | "github.com" | "raw.githubusercontent.com" | "gitlab.com")))
+}
+
+/// Servidor alternativo de un archivo oficial. Solo se usa con la huella conocida: lo que llega se comprueba igual.
+pub fn espejo(u: &str) -> Option<String> {
+    const M: &str = "https://bmclapi2.bangbang93.com/";
+    const R: [(&str, &str); 9] = [
+        ("https://launchermeta.mojang.com/", ""), ("https://piston-meta.mojang.com/", ""), ("https://piston-data.mojang.com/", ""), ("https://resources.download.minecraft.net/", "assets/"),
+        ("https://libraries.minecraft.net/", "maven/"), ("https://maven.minecraftforge.net/", "maven/"), ("https://files.minecraftforge.net/maven/", "maven/"), ("https://maven.neoforged.net/releases/", "maven/"), ("https://maven.fabricmc.net/", "maven/"),
+    ];
+    R.iter().find_map(|(a, b)| u.strip_prefix(a).map(|r| format!("{M}{b}{r}")))
 }
 
 /// `["a","b"]` codificado para un parámetro de dirección.

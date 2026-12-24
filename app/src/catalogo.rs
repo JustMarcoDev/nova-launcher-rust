@@ -22,7 +22,10 @@ pub fn carpeta(k: &str) -> &'static str {
 
 #[derive(Clone, Default)]
 pub struct Hit {
+    /// El de Modrinth, o `cf:` y el de CurseForge.
     pub id: String,
+    /// Página de CurseForge: sus modpacks se bajan desde allí.
+    pub web: String,
     pub slug: String,
     pub t: String,
     pub d: String,
@@ -35,6 +38,8 @@ pub struct Hit {
     pub c: Vec<&'static str>,
 }
 pub struct Busca {
+    /// En CurseForge en vez de en Modrinth.
+    pub cf: bool,
     pub clase: String,
     pub q: String,
     pub cat: String,
@@ -56,7 +61,19 @@ pub fn clave(v: &str) -> [u32; 3] {
     [p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0)]
 }
 
+fn buscar_cf(c: &Arc<Core>, b: &Busca) -> Result<(Vec<Hit>, u64)> {
+    let (mc, ld) = b.para.as_ref().map_or(("", ""), |p| (&p.0, &p.1));
+    let r = ipc::atender(c, "cf:search", &json!({"kind": b.clase, "q": b.q, "sort": b.orden, "off": b.desde, "mc": mc, "ld": ld}))?;
+    let l = r["hits"].as_array().into_iter().flatten().map(|h| {
+        let s = |k: &str| h[k].as_str().unwrap_or("").to_string();
+        Hit { id: format!("cf:{}", s("project_id")), web: s("link"), slug: s("slug"), t: s("title"), d: s("description"), i: s("icon_url"), a: s("author"), dl: h["downloads"].as_u64().unwrap_or(0), fl: h["follows"].as_u64().unwrap_or(0), mc: mc.into(), ..Default::default() }
+    }).collect();
+    Ok((l, r["total_hits"].as_u64().unwrap_or(0)))
+}
 pub fn buscar(c: &Arc<Core>, b: &Busca) -> Result<(Vec<Hit>, u64)> {
+    if b.cf {
+        return buscar_cf(c, b);
+    }
     let mut f = vec![json!([format!("project_type:{}", b.clase)])];
     if let Some((mc, ld)) = &b.para {
         f.push(json!([format!("versions:{mc}")]));
@@ -76,7 +93,7 @@ pub fn buscar(c: &Arc<Core>, b: &Busca) -> Result<(Vec<Hit>, u64)> {
         let cs: Vec<&str> = h["display_categories"].as_array().or(h["categories"].as_array()).into_iter().flatten().filter_map(Value::as_str).collect();
         let vs: Vec<&str> = h["versions"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         Hit {
-            id: s("project_id"), slug: s("slug"), t: s("title"), d: s("description"), i: s("icon_url"), a: s("author"),
+            id: s("project_id"), web: String::new(), slug: s("slug"), t: s("title"), d: s("description"), i: s("icon_url"), a: s("author"),
             dl: h["downloads"].as_u64().unwrap_or(0), fl: h["follows"].as_u64().unwrap_or(0),
             mc: vs.iter().rfind(|v| es_version(v)).or(vs.last()).unwrap_or(&"").to_string(),
             ld: cs.iter().filter_map(|x| cargador(x)).collect::<Vec<_>>().join(" · "),
@@ -113,6 +130,15 @@ fn version(v: &Value) -> Option<Version> {
 }
 /// Versiones publicadas de un proyecto, las más nuevas primero. `para` limita a una versión del juego y un cargador.
 pub fn versiones(c: &Arc<Core>, id: &str, para: Option<(&str, &str)>) -> Result<Vec<Version>> {
+    if let Some(n) = id.strip_prefix("cf:") {
+        let r = ipc::atender(c, "cf:files", &json!({"id": n}))?;
+        let mut l: Vec<Version> = r.as_array().into_iter().flatten().filter_map(version).collect();
+        if let Some((mc, ld)) = para {
+            l.retain(|v| v.mc.iter().any(|x| x == mc) && (ld.is_empty() || ld == "Vanilla" || v.ld.contains(&ld.to_lowercase())));
+        }
+        l.sort_by(|a, b| b.fecha.cmp(&a.fecha));
+        return Ok(l);
+    }
     let mut u = format!("https://api.modrinth.com/v2/project/{}/version", cod(id));
     if let Some((mc, ld)) = para {
         u += &format!("?game_versions={}", cod(&json!([mc]).to_string()));

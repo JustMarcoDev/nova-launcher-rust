@@ -2,33 +2,37 @@
 
 Launcher de Minecraft: Java Edition para Windows, escrito en Rust. Es la nueva base de [Nova Launcher](https://github.com/JustMarcoDev/nova-launcher): conserva su aspecto y sus funciones, y lo rehace todo en Rust: también la ventana. No usa WebView2, JavaScript ni la tarjeta gráfica.
 
-> **Versión 1.0.0, interfaz nativa.** Hace lo principal, pero todavía no todo lo que hace el Nova Launcher original. Mira [Qué falta](#qué-falta).
+> **Versión 1.0.1.** Trae las funciones de Nova Launcher 0.2.20-beta.6. Lo que cambia está en [Diferencias con el original](#diferencias-con-el-original).
 
 ## Descargar
 
-Baja `Nova-Launcher-1.0.0.exe` de [la última versión](https://github.com/JustMarcoDev/nova-launcher-rust/releases/latest) y ábrelo: es un solo archivo para Windows 10 u 11 de 64 bits y no instala nada. No está firmado, así que Windows puede avisar la primera vez.
+Baja `Nova-Launcher-1.0.1.exe` de [la última versión](https://github.com/JustMarcoDev/nova-launcher-rust/releases/latest) y ábrelo: es un solo archivo para Windows 10 u 11 de 64 bits y no instala nada. No está firmado, así que Windows puede avisar la primera vez.
 
 ## Qué hace
 
 - **Vanilla, Fabric, Forge y NeoForge**, desde las primeras versiones de Minecraft hasta la última. El Java que pide cada una se descarga solo.
 - **Instancias separadas**, cada una con sus mundos, mods, memoria y opciones. Se pueden duplicar, exportar (`.mrpack` o `.zip`) e importar de otros launchers.
-- **Mods, modpacks, shaders y texturas de Modrinth**, con sus dependencias y actualizaciones. Antes de jugar avisa de los mods que no son para tu versión, chocan entre sí o necesitan otro.
+- **Menú de Nova dentro del juego** (Vanilla y Fabric, 1.20 o posterior), con sus ajustes, fondos propios y perfiles del HUD.
+- **Mods, modpacks, shaders y texturas de Modrinth y CurseForge** (este último, con tu clave), con sus dependencias y actualizaciones. Antes de jugar avisa de los mods que no son para tu versión, chocan entre sí o necesitan otro.
 - **Descargas** que se comprueban, se reanudan si se cortan y se pueden pausar o limitar.
+- **Mundos, copias de seguridad, capturas y clips** de los últimos 30 segundos.
+- **Servidores** con ping y jugadores, a los que se entra con un botón.
+- **Skins y capas, logros, perfil y estadísticas** de juego.
+- **Modpacks compartidos con un enlace** `nova://`.
+- **Prueba de rendimiento, modo batería, Discord y panel para OBS.**
+- **Se actualiza solo** desde las versiones de este repositorio.
 - **Perfiles** para varias personas en el mismo PC, con PIN opcional.
 - **Consola**, explicación de los cierres con error, diagnóstico del equipo, limpieza de espacio, temas y ocho idiomas.
 
 Tus datos van en `%APPDATA%\.nova-rust`. **No toca la carpeta `.nova` del Nova Launcher original**: puedes tener los dos y copiar tus instancias desde *Instancias → Otros launchers*. Las cuentas no se copian.
 
-## Qué falta
+## Diferencias con el original
 
-Estas funciones del original no están en esta versión y sus botones no aparecen:
-
-- El menú de Nova dentro del juego.
-- Las pestañas de mundos, servidores, skins, logros, estadísticas y capturas.
-- Las copias de seguridad. **Actualizar un mod no guarda una copia antes**: haz la tuya si te importa el mundo.
-- CurseForge, compartir modpacks por enlace, Discord, clips y el panel para OBS.
-- La actualización automática del propio launcher.
-- Los servidores de descarga alternativos, para redes que bloquean los oficiales.
+- **El menú de dentro del juego es el mismo mod de Nova Launcher**, en Java: un mod de Minecraft no puede ser Rust. El launcher lo descarga y comprueba su huella SHA-256, que va escrita en el programa.
+- **Los clips** se guardan en `.mp4` y sin sonido.
+- **Sin estadísticas de uso ni informes automáticos.** En el original están apagados.
+- **Los fondos Nebulosa y Earth** se ven en el juego; en la ventana del launcher se muestra el agujero negro.
+- **Los modpacks de CurseForge** se abren en su página, igual que en el original.
 
 ## Cuentas de Microsoft
 
@@ -99,7 +103,7 @@ $env:NOVA_RUST_DIR = "D:\nova-pruebas"; cargo run
 
 ## Privacidad
 
-El launcher no recoge estadísticas ni envía informes. Se conecta a Mojang, Microsoft (solo si usas una cuenta suya), Adoptium para Java, Fabric, Forge, NeoForge y Modrinth. Las caras de las cuentas se piden a `minotar.net`, que en las de Microsoft recibe el nombre del jugador.
+El launcher no recoge estadísticas ni envía informes. Se conecta a Mojang, Microsoft (solo si usas una cuenta suya), Adoptium para Java, Fabric, Forge, NeoForge, Modrinth y GitHub (menú de Nova y actualizaciones). La pestaña Servidores pregunta a cada servidor si está abierto; CurseForge solo se usa si pones tu clave, y Discord, a través de su programa en tu PC, si no lo desactivas. El panel para OBS solo escucha en tu PC. Las caras de las cuentas se piden a `minotar.net`, que en las de Microsoft recibe el nombre del jugador.
 
 ## Avisos
 

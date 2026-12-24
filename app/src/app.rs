@@ -47,22 +47,36 @@ pub enum Pag {
     Inicio,
     Versiones,
     Mods,
+    Servidores,
+    Mundos,
     Instancias,
+    Logros,
+    Perfil,
+    Estadisticas,
     Consola,
+    Skin,
     Redes,
     Ayuda,
     Ajustes,
 }
-pub const PAGINAS: [(Pag, &str, &str); 8] = [
+pub const PAGINAS: [(Pag, &str, &str); 14] = [
     (Pag::Inicio, "Inicio", "rocket"),
     (Pag::Versiones, "Versiones", "game"),
     (Pag::Mods, "Mods", "puzzle"),
+    (Pag::Servidores, "Servidores", "server"),
+    (Pag::Mundos, "Mundos", "globe"),
     (Pag::Instancias, "Instancias", "box"),
+    (Pag::Logros, "Logros", "trophy"),
+    (Pag::Perfil, "Perfil", "user"),
+    (Pag::Estadisticas, "Estadísticas", "chart"),
     (Pag::Consola, "Consola", "term"),
+    (Pag::Skin, "Skin", "skin"),
     (Pag::Redes, "Redes", "heart"),
     (Pag::Ayuda, "Ayuda", "help"),
     (Pag::Ajustes, "Ajustes", "gear"),
 ];
+/// Alt + 1…8.
+const TECLAS: [Pag; 8] = [Pag::Inicio, Pag::Versiones, Pag::Mods, Pag::Servidores, Pag::Instancias, Pag::Consola, Pag::Redes, Pag::Ajustes];
 pub const CARGADORES: [&str; 4] = ["Vanilla", "Fabric", "Forge", "NeoForge"];
 pub const TIPOS: [(&str, &str); 5] = [("all", "Todas"), ("release", "Release"), ("snapshot", "Snapshot"), ("old_beta", "Beta"), ("old_alpha", "Alpha")];
 /// Color del agujero negro: clave, nombre, muestra, tono y saturación.
@@ -203,6 +217,14 @@ pub struct App {
     aviso: Option<(String, Option<f64>)>,
     retraso: Option<u64>,
     fuente: (String, bool, bool),
+    /// Imagen o vídeo del menú de Nova que se ve también aquí.
+    pub fondo_menu: Option<std::path::PathBuf>,
+    pub upd: Value,
+    /// Versión que se va a instalar sola y cuándo.
+    cuenta_atras: Option<(String, f64)>,
+    cuenta_vista: String,
+    logros: VecDeque<(Value, Option<f64>)>,
+    pub remota: Value,
 }
 
 fn por_defecto() -> Value {
@@ -210,7 +232,9 @@ fn por_defecto() -> Value {
         "font": "Segoe UI", "bold": false, "contrast": false, "rmotion": false, "quality": "alta", "gameMode": true, "modCheck": true, "conOpen": true, "optimize": true, "ramSet": false, "radius": 100, "panelAlpha": 60,
         "density": "normal", "navW": 76, "lsp": 0, "lh": 145, "notify": true, "accounts": [], "activeAccount": "", "seenVersion": "", "setupDone": false, "shortcuts": true, "listN": 150, "cb": "Ninguno", "dys": false,
         "navLabels": false, "bigTargets": false, "solid": false, "wsp": 0, "bhSize": 100, "bhSpeed": 100, "bhTilt": -6, "stars": 100, "bhLens": true, "bhBloom": true, "bhOther": true, "showNews": true, "showInst": true,
-        "showStatus": true, "newsN": 4, "fps": 60, "pauseBlur": true, "dlLimit": 0, "lang": "auto", "instSort": "last", "prefetchOn": false, "gamePrio": "normal", "contGone": ""})
+        "showStatus": true, "newsN": 4, "fps": 60, "pauseBlur": true, "dlLimit": 0, "lang": "auto", "instSort": "last", "prefetchOn": false, "gamePrio": "normal", "contGone": "",
+        "discord": true, "cfKey": "", "autoBackup": true, "backupKeep": 8, "bgSync": false, "clips": false, "battery": "auto", "autoInstall": true, "channel": "estable", "lowRam": false, "myServers": [], "avisoVisto": "",
+        "streamer": false, "stHead": true, "stSrv": true, "stIp": false, "stTime": true, "stVer": true, "stPos": "tl", "stScale": 100, "stColor": ""})
 }
 
 impl App {
@@ -228,7 +252,7 @@ impl App {
             sel: Sel { mc: "1.21.1".into(), ld: "Vanilla".into(), tipo: "release".into(), inst: String::new() },
             tf: "release".into(), inst: vec![], ultimo: Value::Null, noticias: vec![], noticias_mojang: false, pag: Pag::Inicio, estado: String::new(), pct: None, preparado: String::new(), jugando: false, corriendo: false,
             dq: Value::Null, consola: VecDeque::new(), img, p: Default::default(), aj: Default::default(), modal: None, sig_modal: None, cerrar_modal: false, pregunta: None, paleta: None, perfiles: Value::Null, selector: None,
-            menu_cuentas: false, cuentas: Default::default(), aviso: None, retraso: None, fuente: Default::default(), core,
+            menu_cuentas: false, cuentas: Default::default(), aviso: None, retraso: None, fuente: Default::default(), fondo_menu: None, upd: Value::Null, cuenta_atras: None, cuenta_vista: String::new(), logros: VecDeque::new(), remota: Value::Null, core,
         };
         a.ver_perfiles();
         if a.perfiles["locked"] == true {
@@ -317,6 +341,7 @@ impl App {
     fn leer_cfg(&mut self) {
         if let Ok(c) = self.ya("cfg:get", Value::Null) {
             self.cfg = por_defecto();
+            self.cfg["lowRam"] = json!(self.total <= 8);
             for (k, v) in c.as_object().into_iter().flatten().filter(|x| !x.1.is_null()) {
                 self.cfg[k] = v.clone();
             }
@@ -341,6 +366,9 @@ impl App {
         self.leer_instancias();
         self.pedir_versiones();
         self.tarea(paginas::noticias, |a, r| (a.noticias, a.noticias_mojang) = r);
+        self.leer_fondo();
+        self.remota = self.ya("cfg:remote", Value::Null).unwrap_or_default();
+        self.enlace_pendiente();
         // primera vez: idioma, luego la cuenta y después el asistente
         if self.cfg["_first"] == true {
             self.abre(ventanas::Idioma::default());
@@ -447,30 +475,43 @@ impl App {
             Err(e) => self.flash(e.msg),
         }
     }
-    /// Revisa los mods (si está activado) y abre Minecraft.
     pub fn lanzar(&mut self, id: &str, mundo: &str) {
+        self.lanzar_en(id, json!({"world": mundo}));
+    }
+    /// Revisa los mods (si está activado) y abre Minecraft. `en`: mundo o servidor al que entrar.
+    pub fn lanzar_en(&mut self, id: &str, mut en: Value) {
         if self.jugando {
             return;
         }
+        // con Mayús al pulsar Jugar se abre sin el menú de Nova
+        if self.ctx.input(|i| i.modifiers.shift) {
+            en["safe"] = json!(true);
+        }
         self.jugando = true;
-        let (id, mundo) = (id.to_string(), mundo.to_string());
+        let id = id.to_string();
         if self.cfg["modCheck"] == false {
-            return self.abrir_juego(id, mundo);
+            return self.abrir_juego(id, en);
         }
         let i = id.clone();
         self.tarea(move |c| ipc::atender(c, "mods:precheck", &json!({"id": i})), move |a, r| {
             let hay = r.as_ref().is_ok_and(|r| ["problems", "missing"].iter().any(|k| r[k].as_array().is_some_and(|l| !l.is_empty())));
             if hay {
                 a.jugando = false;
-                a.abre(ventanas::Revision::nueva(id, mundo, r.unwrap_or_default()));
+                a.abre(ventanas::Revision::nueva(id, en, r.unwrap_or_default()));
             } else {
-                a.abrir_juego(id, mundo);
+                a.abrir_juego(id, en);
             }
         });
     }
-    pub fn abrir_juego(&mut self, id: String, mundo: String) {
+    pub fn abrir_juego(&mut self, id: String, en: Value) {
         self.jugando = true;
-        self.pide("play", json!({"id": id, "world": mundo}), |a, r| {
+        self.cuenta_atras = None;
+        let mut d = en;
+        d["id"] = json!(id);
+        if d["safe"] == true {
+            self.flash("Se abrirá sin el menú de Nova (modo seguro)");
+        }
+        self.pide("play", d, |a, r| {
             a.jugando = false;
             if let Err(e) = r {
                 a.flash(e.msg);
@@ -522,6 +563,49 @@ impl App {
         self.orden("open", json!(u));
     }
 
+    /// Fondo del menú de Nova, si se ha elegido verlo también en el launcher.
+    pub fn leer_fondo(&mut self) {
+        if self.cfg["bgSync"] != true {
+            self.fondo_menu = None;
+            return;
+        }
+        self.pide("nmenu:bg", Value::Null, |a, r| {
+            a.fondo_menu = r.ok().and_then(|v| v.as_str().map(std::path::PathBuf::from)).filter(|p| crate::foto::vale(p));
+        });
+    }
+    /// Un enlace `nova://` con el que se ha abierto el programa, o que ha traído otra copia.
+    pub fn enlace_pendiente(&mut self) {
+        let f = self.core.root.join(crate::anfitrion::ENLACE);
+        let de_otra = std::fs::read_to_string(&f).ok();
+        let _ = std::fs::remove_file(f);
+        let l = de_otra.or_else(|| self.ya("pack:pending", Value::Null).ok().and_then(|v| v.as_str().map(String::from)));
+        if let Some(l) = l {
+            let m = crate::mas_ventanas::Anadir::de_enlace(self, l);
+            self.abre(m);
+        }
+    }
+    pub fn instalar_version(&mut self) {
+        self.cuenta_atras = None;
+        if self.corriendo || self.jugando {
+            return self.flash("Cierra Minecraft para instalar la actualización");
+        }
+        self.flash("Cerrando el launcher para instalar la actualización…");
+        self.orden("upd:install", Value::Null);
+    }
+    fn actualizacion(&mut self, d: Value) {
+        let v = d["v"].as_str().unwrap_or("").to_string();
+        let lista = d["s"] == "ready";
+        self.upd = d;
+        if !lista || self.cuenta_vista == v {
+            return;
+        }
+        self.cuenta_vista = v.clone();
+        if self.cfg["autoInstall"] != false && !self.corriendo && !self.jugando {
+            self.cuenta_atras = Some((v, f64::NAN));
+        } else {
+            self.flash(format!("Actualización lista: Nova Launcher {v}"));
+        }
+    }
     // ---- avisos del núcleo ----
     /// Aplica lo que han terminado los hilos. Devuelve cuántos ms puede esperar la pantalla (0 = pintar ya).
     pub fn recoger(&mut self) -> Option<u64> {
@@ -582,6 +666,31 @@ impl App {
             }
             "crash" => self.abre(ventanas::Fallo(d)),
             "prep" => self.preparando(&d),
+            "bk:auto" => self.flash(format!("Copia de los mundos de «{}» hecha ✓", d["name"].as_str().unwrap_or(""))),
+            "shot:new" => {
+                if d["file"].as_str().is_some_and(|f| f.ends_with(".mp4")) {
+                    self.flash("Clip guardado ✓ Está en Instancias → Capturas");
+                }
+                self.p.mas.capturas_viejas = true;
+            }
+            "nav" => ajustes::ir(self, "nmenu"),
+            "acc:switched" => {
+                self.pon_cuentas(d);
+                self.ve(self.pag);
+            }
+            "logro:unlock" => {
+                self.logros.push_back((d, None));
+                if matches!(self.pag, Pag::Logros | Pag::Perfil) {
+                    crate::mas::cargar(self, self.pag);
+                }
+            }
+            "bench:done" => {
+                self.p.mas.banco = Some(d);
+                self.flash("Prueba de rendimiento terminada");
+            }
+            "discord:state" => {}
+            "upd:state" => self.actualizacion(d),
+            "cfg:remote" => self.remota = d,
             _ => {}
         }
     }
@@ -678,6 +787,8 @@ impl App {
         self.descargas(&ctx, todo);
         self.preguntar(&ctx);
         self.avisos(&ctx, todo);
+        self.avisar_logro(&ctx);
+        self.contar(&ctx);
         if self.arrastrando {
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("soltar")));
             p.rect_filled(todo, 0.0, Color32::from_black_alpha(190));
@@ -713,7 +824,7 @@ impl App {
         }
         let n = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8];
         if let Some(i) = ctx.input_mut(|i| n.iter().position(|k| i.consume_key(egui::Modifiers::ALT, *k))) {
-            self.ve(PAGINAS[i].0);
+            self.ve(TECLAS[i]);
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Enter)) {
             self.ve(Pag::Inicio);
@@ -796,6 +907,9 @@ impl App {
             let (p, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
             ui.painter().circle_filled(p.center(), 3.5, c);
             ui.add_space(4.0);
+            if self.upd["s"] == "ready" && mini(ui, "Reiniciar e instalar", Tipo::Principal) {
+                self.instalar_version();
+            }
             let a = self.cuenta();
             let n = a["name"].as_str().unwrap_or("").to_string();
             if self.pastilla(ui, &n, "Cambiar de cuenta", |s, ui, q| s.cara(ui, q, &a)) {
@@ -832,10 +946,13 @@ impl App {
         let q = ui.max_rect();
         ui.painter().vline(q.right(), q.y_range(), Stroke::new(1.0, tm().l));
         let nombres = self.cfg["navLabels"] == true;
-        let alto = if nombres { 60.0 } else { 48.0 };
-        let mut y = q.top() + 14.0;
+        // si la ventana es baja, primero se juntan y después se desplazan
+        let n = PAGINAS.len() as f32 + 1.0;
+        let (min, max) = if nombres { (47.0, 66.0) } else { (36.0, 54.0) };
+        let paso = ((q.height() - 20.0) / n).clamp(min, max);
+        let alto = paso - if nombres { 4.0 } else { 3.0 };
         let pon = |ui: &mut Ui, y: f32, n: &str, ic: &str, on: bool| {
-            let c = Rect::from_center_size(pos2(q.center().x, y + alto / 2.0), vec2(if nombres { q.width() - 12.0 } else { 48.0 }, alto));
+            let c = Rect::from_center_size(pos2(q.center().x, y + alto / 2.0), vec2(if nombres { q.width() - 8.0 } else { 48.0 }, alto));
             let r = ui.interact(c, ui.scope_id().with(n), Sense::click());
             let tr = t(n);
             r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &tr));
@@ -854,19 +971,21 @@ impl App {
             if nombres { r.clicked() } else { r.on_hover_text(tr).clicked() }
         };
         let mut ir = None;
-        for (p, n, ic) in &PAGINAS[..7] {
-            if pon(ui, y, n, ic, self.pag == *p) {
-                ir = Some(*p);
+        egui::ScrollArea::vertical().id_salt("nav").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+            let (c, _) = ui.allocate_exact_size(vec2(q.width(), (n * paso + 20.0).max(q.height())), Sense::hover());
+            let (y0, fin) = (c.top() + 10.0, c.bottom() - 10.0 - paso);
+            for (k, (p, n, ic)) in PAGINAS[..PAGINAS.len() - 1].iter().enumerate() {
+                if pon(ui, y0 + k as f32 * paso, n, ic, self.pag == *p) {
+                    ir = Some(*p);
+                }
             }
-            y += alto + 6.0;
-        }
-        let y = (q.bottom() - 14.0 - alto).max(y + alto + 6.0);
-        if pon(ui, y, "Ajustes", "gear", self.pag == Pag::Ajustes) {
-            ir = Some(Pag::Ajustes);
-        }
-        if pon(ui, y - alto - 6.0, "Añadir cuenta", "addacc", false) {
-            self.abre(ventanas::NuevaCuenta::nueva(false));
-        }
+            if pon(ui, fin - paso, "Añadir cuenta", "addacc", false) {
+                self.abre(ventanas::NuevaCuenta::nueva(false));
+            }
+            if pon(ui, fin, "Ajustes", "gear", self.pag == Pag::Ajustes) {
+                ir = Some(Pag::Ajustes);
+            }
+        });
         if let Some(p) = ir {
             self.ve(p);
         }
@@ -1002,7 +1121,60 @@ impl App {
             });
         });
     }
+    /// «Logro conseguido»: uno detrás de otro, arriba a la derecha.
+    fn avisar_logro(&mut self, ctx: &Context) {
+        let Some((d, fin)) = self.logros.front_mut() else { return };
+        let ahora = ctx.input(|i| i.time);
+        let plat = d["tier"] == "p";
+        let queda = *fin.get_or_insert(ahora + if plat { 7.0 } else { 5.0 }) - ahora;
+        if queda <= 0.0 {
+            self.logros.pop_front();
+            ctx.request_repaint();
+            return;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(queda));
+        let (d, c) = (d.clone(), crate::mas::color_nivel(d["tier"].as_str().unwrap_or("")));
+        egui::Area::new(egui::Id::unique("logro")).order(egui::Order::Tooltip).interactable(false).anchor(Align2::RIGHT_TOP, vec2(-20.0, 54.0)).show(ctx, |ui| {
+            caja_flotante(14.0).stroke(Stroke::new(1.0, c)).show(ui, |ui| ui.horizontal(|ui| {
+                cuadro(ui, "trophy", c, 40.0);
+                ui.vertical(|ui| {
+                    ui.set_width(250.0);
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    texto(ui, if plat { "¡Platino conseguido!" } else { "Logro conseguido" }, 11.5, c, true);
+                    texto(ui, d["name"].as_str().unwrap_or(""), 14.0, tm().tx, true);
+                    texto(ui, d["desc"].as_str().unwrap_or(""), 12.0, tm().m, false);
+                });
+            }));
+        });
+    }
+    /// Cuenta atrás de 10 s antes de instalar sola una versión nueva.
+    fn contar(&mut self, ctx: &Context) {
+        let Some((v, fin)) = &mut self.cuenta_atras else { return };
+        let ahora = ctx.input(|i| i.time);
+        if fin.is_nan() {
+            *fin = ahora + 10.0;
+        }
+        let queda = *fin - ahora;
+        if queda <= 0.0 {
+            return self.instalar_version();
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        let s = format!("Nova Launcher {v} se instalará y se reiniciará en {} s", queda.ceil());
+        egui::Area::new(egui::Id::unique("cuenta-atras")).default_width(760.0).order(egui::Order::Foreground).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -24.0)).show(ctx, |ui| {
+            caja_flotante(14.0).show(ui, |ui| ui.horizontal(|ui| {
+                cuadro(ui, "refresh", tm().ac, 36.0);
+                ui.allocate_ui_with_layout(vec2(370.0, 36.0), Layout::left_to_right(Align::Center), |ui| normal(ui, &s));
+                if mini(ui, "Instalar ahora", Tipo::Principal) {
+                    self.instalar_version();
+                }
+                if mini(ui, "Ahora no", Tipo::Normal) {
+                    self.cuenta_atras = None;
+                }
+            }));
+        });
+    }
 }
+
 
 pub const LIMITES: [(&str, &str); 5] = [("0", "Sin límite"), ("1", "1 MB/s"), ("3", "3 MB/s"), ("10", "10 MB/s"), ("30", "30 MB/s")];
 pub fn caja_flotante(m: f32) -> Frame {

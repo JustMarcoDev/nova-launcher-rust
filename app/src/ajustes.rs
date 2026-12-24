@@ -2,7 +2,7 @@
 use crate::app::*;
 use crate::controles::*;
 use crate::idioma::{self, t};
-use crate::{fuentes, icono, ventanas};
+use crate::{fuentes, icono, mas_ventanas, nova_menu, ventanas};
 use egui::{pos2, vec2, Align, Color32, Layout, Rect, Sense, Stroke, Ui, UiBuilder};
 use serde_json::{json, Value};
 
@@ -34,15 +34,21 @@ pub struct Seccion {
 use Q::*;
 const TEMA: Ops = &[("oscuro", "Oscuro"), ("negro", "Negro"), ("carbon", "Carbón"), ("medianoche", "Medianoche"), ("oceano", "Océano"), ("bosque", "Bosque"), ("violeta", "Violeta"), ("vino", "Vino")];
 pub const ACENTOS: [(&str, &str); 9] = [("#2ee06f", "Verde"), ("#4f8cff", "Azul"), ("#8b5cff", "Violeta"), ("#22d3ee", "Cian"), ("#ff5fa8", "Rosa"), ("#ff4d4d", "Rojo"), ("#ff9f2e", "Naranja"), ("#ffd93d", "Amarillo"), ("#f2f4f8", "Blanco")];
-const SECCIONES: [Seccion; 7] = [
+const OBS: Ops = &[("", "Automático"), ("2ee06f", "Verde"), ("4f8cff", "Azul"), ("8b5cff", "Violeta"), ("22d3ee", "Cian"), ("ff5fa8", "Rosa"), ("ff4d4d", "Rojo"), ("ff9f2e", "Naranja"), ("ffd93d", "Amarillo"), ("f2f4f8", "Blanco")];
+const ESQUINAS: Ops = &[("tl", "Arriba izquierda"), ("tc", "Arriba centro"), ("tr", "Arriba derecha"), ("bl", "Abajo izquierda"), ("bc", "Abajo centro"), ("br", "Abajo derecha")];
+const SECCIONES: [Seccion; 10] = [
     Seccion { id: "gen", n: "Cuenta", i: "user", l: &[
         o("@cuentas", "user", "Cuentas de Minecraft", "", Esp(170.0)),
         o("@perfiles", "users", "Perfiles", "Una persona por perfil en este PC: cada uno con sus cuentas y ajustes", Esp(170.0)),
+        o("discord", "users", "Mostrar en Discord a qué juegas", "Tu perfil enseña «Jugando a Minecraft» con la versión y el tiempo", Si),
+        o("@cfkey", "key", "Clave API de CurseForge", "Opcional, para buscar mods allí. Es gratis en console.curseforge.com", Esp(260.0)),
     ] },
     Seccion { id: "game", n: "Juego", i: "cup", l: &[
         o("@ram", "chip", "Memoria RAM", "", Esp(0.0)),
         o("@diag", "info", "Diagnóstico", "Comprueba conexión, memoria, Java, espacio en disco, tu cuenta y la última partida", Esp(130.0)),
         o("modCheck", "puzzle", "Revisar los mods antes de jugar", "Avisa si un mod no es para tu versión o cargador, choca con otro o necesita una dependencia que falta", Si),
+        o("autoBackup", "folder", "Copia automática de los mundos", "Antes de actualizar mods", Si),
+        o("backupKeep", "folder", "Copias que se conservan por instancia", "Las más antiguas se borran solas", Chips(&[("3", "3"), ("8", "8"), ("15", "15")], 130.0)),
         o("optimize", "sliders", "Optimizar el juego", "Aplica ajustes de Java para menos tirones y un arranque más fluido (recolector G1 afinado). Se desactiva si eliges un ajuste de Java propio en la instancia", Si),
         o("conOpen", "term", "Abrir la consola al jugar", "Al lanzar Minecraft se abre la pestaña Consola con la salida del juego y el launcher no se esconde. Si lo desactivas, se minimiza mientras juegas (Modo juego)", Si),
         o("@java", "cup", "Ruta de Java", "Vacío = Java automático", Esp(260.0)),
@@ -64,6 +70,7 @@ const SECCIONES: [Seccion; 7] = [
         o("density", "layout", "Densidad", "Espacio entre elementos", Chips(&[("compacta", "Compacta"), ("normal", "Normal"), ("comoda", "Cómoda")], 270.0)),
         o("navW", "layout", "Ancho de la barra lateral", "", Rango(60.0, 110.0, 2.0, "px")),
     ] },
+    Seccion { id: "nmenu", n: "Menú de Nova", i: "orbit", l: &[] },
     Seccion { id: "ui", n: "Interfaz y fondo", i: "layout", l: &[
         o("@idioma", "globe", "Idioma", "Los textos que aún no estén traducidos se ven en español.", Esp(0.0)),
         o("showNews", "layout", "Mostrar las novedades", "Noticias oficiales de Mojang", Si),
@@ -71,6 +78,7 @@ const SECCIONES: [Seccion; 7] = [
         o("showInst", "layout", "Mostrar tus instancias", "Tarjeta de la portada", Si),
         o("showStatus", "layout", "Mostrar la tarjeta de estado", "Cuenta, memoria, Java y versión", Si),
         o("@agujero", "orbit", "Color del agujero negro", "Borde y disco de acreción", Esp(0.0)),
+        o("bgSync", "orbit", "Usar el fondo del menú de Nova", "El launcher muestra el mismo fondo que elegiste en el menú del juego: tu imagen o vídeo, o el agujero negro. Los demás se ven aquí como agujero negro", Si),
         o("bhSize", "orbit", "Tamaño", "Del agujero negro", Rango(60.0, 130.0, 5.0, "%")),
         o("bhSpeed", "orbit", "Velocidad del disco", "0% = detenido", Rango(0.0, 200.0, 10.0, "%")),
         o("bhTilt", "orbit", "Inclinación del disco", "En grados", Rango(-30.0, 30.0, 1.0, "°")),
@@ -96,6 +104,10 @@ const SECCIONES: [Seccion; 7] = [
         o("@teclas", "term", "Atajos de teclado", "", Esp(0.0)),
     ] },
     Seccion { id: "perf", n: "Rendimiento", i: "bolt", l: &[
+        o("lowRam", "chip", "Modo bajo consumo", "Para PCs con poca RAM: fondo animado ligero, vídeos del menú de Nova a menos resolución y sin clips", Si),
+        o("battery", "bolt", "Modo batería", "En un portátil con batería, el juego se limita a 30 FPS y activa el Modo FPS para durar más. Automático lo detecta solo", Chips(&[("auto", "Automático"), ("always", "Siempre"), ("never", "Nunca")], 270.0)),
+        o("clips", "camera", "Clips de los últimos 30 s", "", Si),
+        o("@banco", "chart", "Probar rendimiento", "Mide los FPS de una instancia en un mundo de prueba y te dice qué cambiar", Esp(130.0)),
         o("gameMode", "bolt", "Modo juego", "Al lanzar Minecraft, el launcher para las animaciones y se minimiza para dejar toda la potencia al juego", Si),
         o("quality", "bolt", "Calidad del fondo animado", "Más baja = menos uso de CPU", Chips(&[("alta", "Alta"), ("media", "Media"), ("baja", "Baja"), ("off", "Estático")], 280.0)),
         o("fps", "bolt", "Límite de FPS del fondo", "30 gasta menos batería", Chips(&[("30", "30"), ("60", "60")], 110.0)),
@@ -108,13 +120,31 @@ const SECCIONES: [Seccion; 7] = [
         o("@disco", "folder", "Espacio usado", "Mundos, mods, instancias y Java en la carpeta del launcher", Esp(200.0)),
         o("@limpieza", "bolt", "Limpieza de espacio", "Borra versiones y librerías sin uso y registros viejos, y te dice cuánto libera", Esp(130.0)),
     ] },
+    Seccion { id: "strm", n: "Streamer", i: "users", l: &[
+        o("streamer", "camera", "Overlay para OBS", "Abre un pequeño servidor solo en tu PC (127.0.0.1) con una página transparente: tu cabeza, FPS, servidor (sin IP) y tiempo de juego. Añádela en OBS como «Navegador»", Si),
+        o("@obs", "globe", "Dirección para OBS", "", Esp(270.0)),
+        o("stHead", "skin", "Mostrar la cabeza de tu skin", "La cabeza de la skin que llevas equipada en el launcher", Si),
+        o("stSrv", "server", "Mostrar el nombre del servidor", "El servidor en el que juegas ahora: si cambias de servidor, el nombre cambia solo", Si),
+        o("stIp", "eye", "Mostrar la IP del servidor", "Ojo: la verán tus espectadores. Viene desactivado", Si),
+        o("stTime", "chart", "Mostrar la sesión", "El tiempo que llevas jugando en esta sesión, en directo", Si),
+        o("stVer", "info", "Mostrar la versión y el cargador", "Por ejemplo 1.21.1 · Fabric + Nova, Forge o NeoForge", Si),
+        o("stPos", "layout", "Posición del panel", "Dónde sale en tu escena de OBS. Va dentro del enlace: vuelve a copiarlo si lo cambias", Chips(ESQUINAS, 0.0)),
+        o("stScale", "sliders", "Tamaño del panel", "Va dentro del enlace: vuelve a copiarlo si lo cambias", Rango(50.0, 200.0, 10.0, "%")),
+        o("stColor", "palette", "Color del overlay", "Automático usa el color de tu menú de Nova", Chips(OBS, 0.0)),
+    ] },
     Seccion { id: "about", n: "Acerca de", i: "info", l: &[
         o("@acerca", "info", "Nova Launcher Rust", "", Esp(130.0)),
+        o("@upd", "refresh", "Buscar actualizaciones", "", Esp(180.0)),
+        o("autoInstall", "dl", "Instalar actualizaciones automáticamente", "Se reinicia solo al terminar la descarga (cuenta atrás de 10 s que puedes cancelar). Nunca mientras juegas", Si),
+        o("channel", "rocket", "Canal de actualizaciones", "Beta recibe las versiones nuevas antes, pero pueden fallar", Chips(&[("estable", "Estable"), ("beta", "Beta")], 160.0)),
         o("@archivo", "layout", "Guardar mis ajustes en un archivo", "Colores, tipografía, agujero negro y accesibilidad: para copiarlos a otro PC", Esp(210.0)),
         o("@legal", "info", "Aviso legal", "Quién hace Nova Launcher y sus licencias de terceros", Esp(130.0)),
         o("@acceso", "rocket", "Acceso directo del escritorio", "Crea el icono de Nova Launcher en tu escritorio", Esp(190.0)),
         o("@reset", "refresh", "Restablecer la personalización", "Apariencia, fondo, interfaz y accesibilidad", Esp(130.0)),
+    ] },
+    Seccion { id: "unin", n: "Desinstalación", i: "trash", l: &[
         o("@fabrica", "refresh", "Restablecer el launcher", "Borra instancias, perfiles y ajustes, y se reinicia. Las cuentas de Microsoft se conservan", Esp(140.0)),
+        o("@quitar", "trash", "Desinstalar Nova Launcher", "Quita el programa de este PC. Puedes borrar todo, conservar solo tus cuentas premium o dejar tus datos como están", Esp(140.0)),
     ] },
 ];
 
@@ -126,10 +156,12 @@ pub struct Estado {
     java: Option<String>,
     limpio: bool,
     acceso: Option<bool>,
+    clave: Option<String>,
+    pub menu: nova_menu::Estado,
 }
 impl Default for Estado {
     fn default() -> Self {
-        Self { sec: "gen", marca: None, pendiente: None, disco: None, java: None, limpio: false, acceso: None }
+        Self { sec: "gen", marca: None, pendiente: None, disco: None, java: None, limpio: false, acceso: None, clave: None, menu: Default::default() }
     }
 }
 /// Para el buscador: sección, su nombre, título y descripción de cada opción.
@@ -142,8 +174,19 @@ pub fn saltar(a: &mut App, sec: &'static str, tit: &'static str) {
     a.ve(Pag::Ajustes);
 }
 
+#[cfg(test)]
+pub fn ids() -> [&'static str; SECCIONES.len()] {
+    SECCIONES.map(|s| s.id)
+}
+/// Abre los Ajustes en una sección.
+pub fn ir(a: &mut App, sec: &'static str) {
+    a.aj.sec = sec;
+    a.aj.menu.olvidar();
+    a.ve(Pag::Ajustes);
+}
+
 #[allow(clippy::too_many_arguments)]
-fn fila_aj(ui: &mut Ui, ic: &str, tit: &str, des: &str, ancho: f32, ltr: bool, marcada: bool, f: impl FnOnce(&mut Ui)) -> egui::Response {
+pub fn fila_aj(ui: &mut Ui, ic: &str, tit: &str, des: &str, ancho: f32, ltr: bool, marcada: bool, f: impl FnOnce(&mut Ui)) -> egui::Response {
     let g = tm();
     egui::Frame::new().fill(panel(0.0)).stroke(Stroke::new(1.0, if marcada { g.ac } else { g.l })).corner_radius(redondeo(18.0)).inner_margin(egui::Margin::symmetric(16, (13.0 * g.d) as i8)).show(ui, |ui| {
         let w = ui.available_width();
@@ -190,6 +233,7 @@ pub fn ui(a: &mut App, ui: &mut Ui) {
                 ui.painter().text(pos2(q.left() + 42.0, q.center().y), egui::Align2::LEFT_CENTER, n, egui::FontId::new(13.0, if on { negrita() } else { egui::FontFamily::Proportional }), if on { g.tx } else { g.m });
                 if r.clicked() {
                     a.aj.sec = s.id;
+                    a.aj.menu.olvidar();
                 }
             }
         });
@@ -197,6 +241,9 @@ pub fn ui(a: &mut App, ui: &mut Ui) {
             ui.set_width(w - 218.0);
             ui.spacing_mut().item_spacing.y = 10.0 * tm().d;
             if let Some(s) = SECCIONES.iter().find(|s| s.id == a.aj.sec) {
+                if s.id == "nmenu" {
+                    return nova_menu::ui(a, ui);
+                }
                 for o in s.l {
                     ui.push_id((s.id, o.k), |ui| fila(a, ui, o));
                 }
@@ -240,6 +287,11 @@ fn fila(a: &mut App, ui: &mut Ui, o: &'static Op) {
             let mut v = a.cfg[o.k] == true;
             if interruptor(ui, &mut v, o.t) {
                 a.guarda(json!({o.k: v}));
+                match o.k {
+                    "lowRam" if v => a.guarda(json!({"quality": "baja", "fps": 30, "stars": 40, "bhBloom": false, "bhLens": false, "bhOther": false, "pauseBlur": true})),
+                    "bgSync" => a.leer_fondo(),
+                    _ => {}
+                }
             }
         }),
         Rango(min, max, st, u) => fila_aj(ui, o.i, &tit, &d, 230.0, false, marcada, |ui| {
@@ -258,6 +310,9 @@ fn fila(a: &mut App, ui: &mut Ui, o: &'static Op) {
             if let Some(k) = chips(ui, l.iter().map(|x| (x.0, x.1.to_string(), true)), &on) {
                 let v = k.parse::<i64>().map_or_else(|_| json!(k), |n| json!(n));
                 a.guarda(json!({o.k: v}));
+                if o.k == "channel" {
+                    a.orden("upd:check", Value::Null);
+                }
             }
         }),
         Lista(l) => fila_aj(ui, o.i, &tit, &d, 220.0, false, marcada, |ui| {
@@ -280,6 +335,31 @@ fn descripcion(a: &App, o: &Op) -> String {
         }
         "@ram" => format!("Tu PC tiene {} GB · recomendado: {} GB (50%)", a.total, a.recomendada()),
         "@acerca" => format!("{} {} · {} {}", t("Versión"), env!("CARGO_PKG_VERSION"), a.inst.len(), t("instancias")),
+        "discord" => {
+            let e = a.ya("discord:get", Value::Null).unwrap_or_default();
+            let x = match e["s"].as_str() { Some("on") => format!("{} {}", t("Conectado como"), e["user"].as_str().unwrap_or("")), Some("connecting") => t("Buscando Discord en este PC…"), Some("error") => t(e["msg"].as_str().unwrap_or("")), _ => return o.d.into() };
+            format!("{}. {x}", t(o.d))
+        }
+        "clips" => {
+            let d = t("Graba la ventana del juego en un vídeo sin sonido y guarda los últimos 30 s al pulsar F8 en el juego. Se guardan en Capturas");
+            let w = a.ya("clips:why", Value::Null).ok().and_then(|v| v.as_str().map(t)).unwrap_or_default();
+            if w.is_empty() { d } else { format!("{d}. {w}") }
+        }
+        "@obs" => {
+            let e = a.ya("streamer:get", Value::Null).unwrap_or_default();
+            match e["err"].as_str().unwrap_or("") { "" if e["on"] == true => e["url"].as_str().unwrap_or("").into(), "" => "Activa el overlay para ver la dirección".into(), x => x.into() }
+        }
+        "@upd" => {
+            let v = a.upd["v"].as_str().unwrap_or("");
+            match a.upd["s"].as_str().unwrap_or("") {
+                "checking" => "Buscando…".into(),
+                "downloading" => format!("Descargando la versión {v}… {:.0}%", a.upd["p"].as_f64().unwrap_or(0.0)),
+                "ready" => format!("La versión {v} ya está descargada. Reinicia para instalarla; tus mundos, mods y ajustes se conservan."),
+                "none" => "Tienes la última versión".into(),
+                "error" => a.upd["msg"].as_str().unwrap_or("").into(),
+                _ => "Comprueba si hay una versión nueva en GitHub".into(),
+            }
+        }
         _ => o.d.into(),
     }
 }
@@ -352,6 +432,37 @@ fn especial(a: &mut App, ui: &mut Ui, k: &str) {
                 a.guarda(json!({"width": w, "height": h}));
             }
         }
+        "@cfkey" => {
+            let mut v = a.aj.clave.take().unwrap_or_else(|| a.cfg["cfKey"].as_str().unwrap_or("").into());
+            let r = campo_de(ui, "cfkey", &mut v, "Sin clave", 250.0, 200, true);
+            if r.lost_focus() {
+                a.guarda(json!({"cfKey": v.trim()}));
+            } else if r.has_focus() {
+                a.aj.clave = Some(v);
+            }
+        }
+        "@banco" => if boton(ui, "Probar") { let m = mas_ventanas::Banco::nuevo(a); a.abre(m) },
+        "@obs" => {
+            let e = a.ya("streamer:get", Value::Null).unwrap_or_default();
+            let u = e["url"].as_str().unwrap_or("").to_string();
+            let hay = e["on"] == true;
+            if si(ui, hay, |ui| boton(ui, "Copiar")) {
+                crate::paginas::copiar_texto(a, u.clone(), "Dirección copiada ✓");
+            }
+            if si(ui, hay, |ui| boton(ui, "Abrir en el navegador")) {
+                a.orden("open", json!(u));
+            }
+        }
+        "@upd" => match a.upd["s"].as_str().unwrap_or("") {
+            "ready" => if principal(ui, "Reiniciar e instalar") { a.instalar_version() },
+            e => {
+                let ocupado = ["checking", "downloading"].contains(&e);
+                if si(ui, !ocupado, |ui| boton(ui, if ocupado { "Buscando…" } else { "Buscar" })) {
+                    a.orden("upd:check", Value::Null);
+                }
+            }
+        },
+        "@quitar" => if mini(ui, "Desinstalar…", Tipo::Peligro) { a.abre(mas_ventanas::Desinstalar::default()) },
         "@folder" => if boton(ui, "Abrir") { a.orden("folder", Value::Null) },
         "@logs" => if boton(ui, "Abrir") { a.orden("logs:folder", Value::Null) },
         "@errs" => if boton(ui, "Abrir") { a.orden("err:folder", Value::Null) },
@@ -383,7 +494,7 @@ fn especial(a: &mut App, ui: &mut Ui, k: &str) {
                 a.guarda(json!({"font": v}));
             }
         }
-        "@teclas" => for (k, d) in [("Alt + 1…8", "Inicio, Versiones, Mods, Instancias, Consola, Redes, Ayuda y Ajustes"), ("Ctrl + K", "Buscar versiones, mods, instancias y ajustes"), ("Ctrl + Enter", "Lanzar el juego"), ("Esc", "Cerrar menús y avisos"), ("Tab", "Moverse entre botones")] {
+        "@teclas" => for (k, d) in [("Alt + 1…8", "Inicio, Versiones, Mods, Servidores, Instancias, Consola, Redes y Ajustes"), ("Ctrl + K", "Buscar versiones, mods, instancias y ajustes"), ("Ctrl + Enter", "Lanzar el juego"), ("Esc", "Cerrar menús y avisos"), ("Tab", "Moverse entre botones")] {
             ui.horizontal(|ui| {
                 ui.allocate_ui_with_layout(vec2(110.0, 20.0), Layout::left_to_right(Align::Center), |ui| {
                     ui.set_width(110.0);

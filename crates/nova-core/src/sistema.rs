@@ -104,6 +104,58 @@ pub fn hora() -> (u16, u16, u16, u16, u16, u16) {
     (2000, 1, 1, 0, 0, 0)
 }
 /// «2026-12-23-18-05-09», para nombres de archivo que se ordenan solos.
+/// Hora local de un momento en milisegundos: (año, mes, día, hora, minuto, segundo).
+pub fn hora_de(ms: u64) -> (u16, u16, u16, u16, u16, u16) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+        let n = ms * 10_000 + 116_444_736_000_000_000;
+        // SAFETY: Windows rellena las dos estructuras; si falla quedan a cero.
+        let t = unsafe {
+            let (mut u, mut t) = (std::mem::zeroed(), std::mem::zeroed());
+            FileTimeToSystemTime(&FILETIME { dwLowDateTime: n as u32, dwHighDateTime: (n >> 32) as u32 }, &mut u);
+            SystemTimeToTzSpecificLocalTime(std::ptr::null(), &u, &mut t);
+            t
+        };
+        (t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = ms;
+        (2000, 1, 1, 0, 0, 0)
+    }
+}
+/// Días desde 1970 de una fecha del calendario.
+pub fn dia(a: i64, m: i64, d: i64) -> i64 {
+    let a = if m <= 2 { a - 1 } else { a };
+    let (e, m) = (a.div_euclid(400), (m + 9) % 12);
+    let y = a - e * 400;
+    e * 146_097 + y * 365 + y / 4 - y / 100 + (153 * m + 2) / 5 + d - 1 - 719_468
+}
+/// ¿Portátil funcionando con la batería?
+pub fn en_bateria() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Power::GetSystemPowerStatus;
+        // SAFETY: Windows rellena la estructura.
+        unsafe {
+            let mut s = std::mem::zeroed();
+            GetSystemPowerStatus(&mut s) != 0 && s.ACLineStatus == 0
+        }
+    }
+    #[cfg(not(windows))]
+    false
+}
+pub fn procesador() -> String {
+    #[cfg(windows)]
+    {
+        winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE).open_subkey(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0").and_then(|k| k.get_value::<String, _>("ProcessorNameString")).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+    #[cfg(not(windows))]
+    String::new()
+}
+
 pub fn sello() -> String {
     let h = hora();
     format!("{}-{:02}-{:02}-{:02}-{:02}-{:02}", h.0, h.1, h.2, h.3, h.4, h.5)
@@ -140,6 +192,23 @@ pub fn subir_prioridad(pid: u32) {
 }
 
 /// Espera a que termine un proceso (el launcher anterior, al reiniciarse).
+pub fn terminar(pid: u32) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+        // SAFETY: el identificador se comprueba y se cierra aquí mismo.
+        unsafe {
+            let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if !h.is_null() {
+                TerminateProcess(h, 0);
+                CloseHandle(h);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = pid;
+}
 pub fn esperar_proceso(pid: u32, ms: u32) {
     #[cfg(windows)]
     {
